@@ -1,92 +1,92 @@
 # log-anomaly
 
-Modelo de machine learning que detecta anomalias en los logs de produccion (Sumo Logic)
-de todos los proyectos y avisa en Microsoft Teams.
+Machine learning model that detects anomalies in production logs (Sumo Logic)
+across all projects and sends alerts to Microsoft Teams.
 
-## Como funciona
+## How it works
 
 ```
-Sumo Logic ──(Search Job API)──> datos agregados cada 5 min ──> modelo ──> ¿anomalia? ──> Teams
-     │                                                            ▲
-     └── 6 meses de historia ──> entrenamiento mensual ───────────┘
+Sumo Logic ──(Search Job API)──> 5-min aggregated data ──> model ──> anomaly? ──> Teams
+     │                                                                 ▲
+     └── 6 months of history ──> monthly retraining ───────────────────┘
 ```
 
-- **No se bajan logs crudos.** Sumo agrega cada 5 min (conteos, errores, latencia) y solo eso se descarga.
-- **Una query por tipo de log, no por proyecto.** Los proyectos nuevos entran solos.
-- **Reentrenamiento mensual** con los ultimos 6 meses, porque los proyectos y sus logs cambian.
-  La descarga es incremental: cada mes solo se baja el mes nuevo.
-- **Solo logs de aplicacion.** Se excluyen los del sistema operativo (varlogs, event/security logs de Windows, hostmetrics).
+- **No raw logs are downloaded.** Sumo aggregates every 5 min (counts, errors, latency) and only those aggregates are downloaded.
+- **One query per log type, not per project.** New projects are included automatically.
+- **Monthly retraining** using the last 6 months, because projects and their logs evolve.
+  Downloads are incremental: each month only fetches the new month.
+- **Application logs only.** OS logs are excluded (varlogs, Windows event/security logs, hostmetrics).
 
 ## Queries (`queries/`)
 
-| Archivo | Que saca | Proyectos |
+| File | Output | Projects |
 |---|---|---|
-| `http_counts.sumo` | requests, 4xx, 5xx por proyecto/host | todos los que tienen Apache o Nginx (~19) |
-| `http_latency.sumo` | latencia p50/p95/p99/max en ms | los que registran tiempo de respuesta |
-| `ci_levels.sumo` | lineas por nivel (ERROR/WARNING/NOTICE) | apps PHP/CodeIgniter (~9) |
-| `app_loglevel.sumo` | lineas por `_loglevel` | rabbitmq, integration-py, mmint, stella-cai, notify, ... |
-| `source_volume.sumo` | lineas por source/host | todos (detecta servicios que dejan de loguear) |
+| `http_counts.sumo` | requests, 4xx, 5xx per project/host | all projects with Apache or Nginx (~19) |
+| `http_latency.sumo` | p50/p95/p99/max latency in ms | those that log response time |
+| `ci_levels.sumo` | lines per level (ERROR/WARNING/NOTICE) | PHP/CodeIgniter apps (~9) |
+| `app_loglevel.sumo` | lines per `_loglevel` | rabbitmq, integration-py, mmint, stella-cai, notify, ... |
+| `source_volume.sumo` | lines per source/host | all (detects services that stop logging) |
 
-Todas usan `timeslice 5m` y excluyen health checks (ELB, Route53, KEMP, Datadog).
-Antes de la primera descarga, **correr cada query en la UI de Sumo para 1 hora** y revisar la pestana Aggregates.
+All queries use `timeslice 5m` and exclude health checks (ELB, Route53, KEMP, Datadog).
+Before the first download, **run each query in the Sumo UI for 1 hour** and check the Aggregates tab.
 
-## Estructura
+## Structure
 
 ```
-config/settings.yaml      endpoint de Sumo, ventana de 6 meses, lista de queries
-queries/*.sumo            queries de extraccion
-src/log_anomaly/sumo.py   cliente de la Search Job API
-src/log_anomaly/extract.py  descarga incremental -> data/raw/<query>/<dia>.parquet
-exploration/              prototipos con los datos del 25-nov-2026 (reglas estadisticas)
-tests/                    pruebas sin red
+config/settings.yaml        Sumo endpoint, 6-month window, query list
+queries/*.sumo              extraction queries
+src/log_anomaly/sumo.py     Search Job API client
+src/log_anomaly/extract.py  incremental download -> data/raw/<query>/<day>.parquet
+exploration/                prototypes with Nov 25, 2026 data (statistical rules)
+tests/                      offline tests
 ```
 
-## Uso
+## Usage
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/pip install -e .
-cp .env.example .env      # poner SUMO_ACCESS_ID y SUMO_ACCESS_KEY
+cp .env.example .env      # set SUMO_ACCESS_ID and SUMO_ACCESS_KEY
 
-.venv/bin/python -m log_anomaly.extract --dry-run          # ver que va a bajar
-.venv/bin/python -m log_anomaly.extract --days 1           # prueba con 1 dia
-.venv/bin/python -m log_anomaly.extract                    # 6 meses (900 jobs, se puede cortar y reanudar)
+.venv/bin/python -m log_anomaly.extract --dry-run          # preview what will be downloaded
+.venv/bin/python -m log_anomaly.extract --days 1           # test with 1 day
+.venv/bin/python -m log_anomaly.extract                    # 6 months (900 jobs, can be stopped and resumed)
 ```
 
-## Estado
+## Status
 
-| Paso | Estado |
+| Step | Status |
 |---|---|
-| Exploracion y queries | ✅ |
-| Cliente Sumo + descarga incremental | ✅ (probado con respuestas simuladas, falta probar con la API real) |
-| Pedir Access Key de Sumo | ⏳ pendiente |
-| Descargar 6 meses | ⏳ |
-| Entrenar modelo (`train.py`) | ⏳ |
-| Validar contra incidentes reales (JIRA) | ⏳ |
-| Scoring cada 5 min en AWS + aviso en Teams | ⏳ |
-| Feedback "util / falsa alarma" desde Teams | ⏳ |
+| Exploration and queries | ✅ |
+| Sumo client + incremental download | ✅ (tested with mocked responses, pending real API test) |
+| Request Sumo Access Key | ⏳ pending |
+| Download 6 months | ⏳ |
+| Train model (`train.py`) | ⏳ |
+| Validate against real incidents (JIRA) | ⏳ |
+| 5-min scoring in AWS + Teams alert | ⏳ |
+| "Useful / false alarm" feedback from Teams | ⏳ |
 
-## Modelo (plan)
+## Model (plan)
 
-1. **Pronostico por serie (LightGBM, regresion por cuantiles)**: una serie por proyecto/grupo de hosts y metrica
-   (requests, tasa 4xx/5xx, tasa ERROR, latencia p95). Features: hora, dia de la semana, valores recientes.
-   Predice el rango normal (p01-p99); fuera del rango = anomalia.
-2. **Isolation Forest por proyecto**: combinaciones raras de metricas aunque cada una se vea normal.
-3. **Reglas de respaldo** (de `exploration/detect.py`): host sin logs, picos de 5xx, salud del dia.
-4. **Despues**: con el feedback de Teams, un modelo supervisado que aprenda que alertas valen la pena.
+1. **Per-series forecasting (LightGBM, quantile regression)**: one series per project/host-group and metric
+   (requests, 4xx/5xx rate, ERROR rate, p95 latency). Features: hour of day, day of week, recent values.
+   Predicts the normal range (p01-p99); outside the range = anomaly.
+2. **Per-project Isolation Forest**: unusual combinations of metrics even when each looks normal on its own.
+3. **Fallback rules** (from `exploration/detect.py`): silent host, 5xx spikes, daily health.
+4. **Later**: using Teams feedback, a supervised model that learns which alerts are worth sending.
 
-## Produccion (plan, AWS)
+## Production (plan, AWS)
 
-- **Scoring**: Lambda o tarea ECS cada 5 min (EventBridge). Consulta Sumo los ultimos 30 min, califica y avisa.
-- **Entrenamiento**: tarea ECS mensual (EventBridge). Baja el mes nuevo, entrena, guarda modelos en S3.
-- **Datos y modelos**: S3. **Credenciales**: Secrets Manager.
-- **Teams**: webhook de Workflows ("Post to a channel when a webhook request is received").
-  Los conectores "Incoming Webhook" de Office 365 estan siendo retirados por Microsoft.
+- **Scoring**: Lambda or ECS task every 5 min (EventBridge). Queries Sumo for the last 30 min, scores, and alerts.
+- **Training**: monthly ECS task (EventBridge). Downloads the new month, trains, and saves models to S3.
+- **Data and models**: S3. **Credentials**: Secrets Manager.
+- **Teams**: Workflows webhook ("Post to a channel when a webhook request is received").
+  Office 365 "Incoming Webhook" connectors are being retired by Microsoft.
 
-## Notas
+## Notes
 
-- **Costo en Sumo**: escanear 6 meses de logs puede consumir creditos segun el plan. Confirmar con quien administre Sumo
-  antes de la descarga completa (se puede empezar con `--days 30`).
-- **Access Key**: la crea un admin en Administration > Security > Access Keys. Necesita permiso para correr busquedas.
-  El endpoint depende del deployment (`service.us2.sumologic.com` -> `api.us2.sumologic.com`); ajustar en `config/settings.yaml`.
-- Para nombres de host con numero o build (`AppDev-SEEMYPortal-Build82-3`), los hosts se agrupan por aplicacion
-  quitando ese sufijo; solo se comparan hosts de la misma app.
+- **Sumo cost**: scanning 6 months of logs may consume plan credits. Confirm with the Sumo administrator
+  before running the full download (you can start with `--days 30`).
+- **Access Key**: created by an admin in Administration > Security > Access Keys. Needs permission to run searches.
+  The endpoint depends on the deployment (`service.us2.sumologic.com` -> `api.us2.sumologic.com`); adjust in `config/settings.yaml`.
+- For hostnames with a number or build suffix (`AppDev-SEEMYPortal-Build82-3`), hosts are grouped by application
+  by stripping that suffix; hosts are only compared within the same app.

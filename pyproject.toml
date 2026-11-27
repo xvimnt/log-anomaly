@@ -1,7 +1,7 @@
 [project]
 name = "log-anomaly"
 version = "0.1.0"
-description = "Deteccion de anomalias en logs de produccion (Sumo Logic) con notificaciones a Teams"
+description = "Anomaly detection in production logs (Sumo Logic) with Microsoft Teams notifications"
 requires-python = ">=3.11"
 
 [build-system]

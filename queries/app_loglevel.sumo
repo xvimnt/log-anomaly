@@ -1,8 +1,8 @@
-// Lineas por nivel (_loglevel que Sumo detecta solo) en logs de aplicacion que NO son apache/nginx/ci.
-// Cubre: rabbitmq, integration-py (pylogs/gunicorn), mmint, stella-cai, notify, mpers-tcp, applogs, etc.
-// Proyectos nuevos entran solos si tienen nivel de log.
-// Excluye logs del sistema operativo (varlogs, event/security/auth logs de Windows, hostmetrics) y AWS/seguridad.
-// Columnas: _timeslice, proyecto, _sourcecategory, _sourcehost, nivel, lineas
+// Lines per level (_loglevel auto-detected by Sumo) in application logs that are NOT apache/nginx/ci.
+// Covers: rabbitmq, integration-py (pylogs/gunicorn), mmint, stella-cai, notify, mpers-tcp, applogs, etc.
+// New projects are picked up automatically if they have a log level.
+// Excludes OS logs (varlogs, Windows event/security/auth logs, hostmetrics) and AWS/security logs.
+// Columns: _timeslice, project, _sourcecategory, _sourcehost, level, lines
 _sourceCategory=prod/*
   !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs
   !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
@@ -10,7 +10,7 @@ _sourceCategory=prod/*
   !_sourceCategory=*hostmetrics !_sourceCategory=*iislogs
   !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
 | where !isBlank(_loglevel)
-| _loglevel as nivel
-| parse field=_sourcecategory "prod/*/*" as proyecto, resto
+| _loglevel as level
+| parse field=_sourcecategory "prod/*/*" as project, rest
 | timeslice 5m
-| count as lineas by _timeslice, proyecto, _sourcecategory, _sourcehost, nivel
+| count as lines by _timeslice, project, _sourcecategory, _sourcehost, level

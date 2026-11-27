@@ -1,15 +1,15 @@
-"""Descarga la historia de Sumo Logic, un dia y una query a la vez.
+"""Download Sumo Logic history, one day and one query at a time.
 
-Es incremental: solo baja los dias que faltan en data/raw/, asi el reentrenamiento mensual
-solo agrega el ultimo mes en vez de volver a escanear 6 meses.
+Incremental: only fetches days missing from data/raw/, so monthly retraining
+only adds the latest month instead of re-scanning 6 months.
 
-Uso:
-  python -m log_anomaly.extract                       # ultimos lookback_days (180) hasta ayer
-  python -m log_anomaly.extract --days 7              # ultimos 7 dias
+Usage:
+  python -m log_anomaly.extract                       # last lookback_days (180) up to yesterday
+  python -m log_anomaly.extract --days 7              # last 7 days
   python -m log_anomaly.extract --start 2026-06-01 --end 2026-06-30 --only http_counts
-  python -m log_anomaly.extract --dry-run             # muestra que bajaria, sin llamar a Sumo
+  python -m log_anomaly.extract --dry-run             # show what would be downloaded without calling Sumo
 
-Credenciales por variables de entorno (o archivo .env): SUMO_ACCESS_ID, SUMO_ACCESS_KEY
+Credentials via environment variables (or .env file): SUMO_ACCESS_ID, SUMO_ACCESS_KEY
 """
 import argparse
 import os
@@ -31,7 +31,7 @@ def load_settings():
 
 
 def load_query(path):
-    """Quita las lineas de comentario (//) antes de mandarla a Sumo."""
+    """Strip comment lines (//) before sending the query to Sumo."""
     lines = (ROOT / path).read_text().splitlines()
     return "\n".join(l for l in lines if not l.lstrip().startswith("//")).strip()
 
@@ -60,7 +60,7 @@ def fetch_day(client, name, spec, day, tz):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     df.to_parquet(tmp, index=False)
-    tmp.rename(p)  # escritura atomica: un archivo existente siempre esta completo
+    tmp.rename(p)  # atomic write: an existing file is always complete
     return name, day, len(df)
 
 
@@ -69,21 +69,21 @@ def main():
     ap.add_argument("--days", type=int)
     ap.add_argument("--start", type=date.fromisoformat)
     ap.add_argument("--end", type=date.fromisoformat)
-    ap.add_argument("--only", action="append", help="nombre de query (se puede repetir)")
-    ap.add_argument("--force", action="store_true", help="vuelve a bajar dias que ya existen")
+    ap.add_argument("--only", action="append", help="query name (can be repeated)")
+    ap.add_argument("--force", action="store_true", help="re-download days that already exist")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
     cfg = load_settings()
     today = datetime.now(timezone.utc).date()
-    end = a.end or today - timedelta(days=1)                  # nunca el dia en curso (esta incompleto)
+    end = a.end or today - timedelta(days=1)                  # never the current day (incomplete)
     start = a.start or end - timedelta(days=(a.days or cfg["training"]["lookback_days"]) - 1)
     queries = {k: v for k, v in cfg["queries"].items() if not a.only or k in a.only}
 
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     todo = [(n, s, d) for n, s in queries.items() for d in days
             if a.force or not out_path(n, d).exists()]
-    print(f"{start} -> {end}: {len(days)} dias x {len(queries)} queries, faltan {len(todo)} jobs")
+    print(f"{start} -> {end}: {len(days)} days x {len(queries)} queries, {len(todo)} jobs remaining")
     if a.dry_run or not todo:
         for n, _, d in todo[:20]:
             print("  ", n, d)
@@ -91,7 +91,7 @@ def main():
 
     load_env()
     if not os.environ.get("SUMO_ACCESS_ID") or not os.environ.get("SUMO_ACCESS_KEY"):
-        sys.exit("Faltan SUMO_ACCESS_ID / SUMO_ACCESS_KEY (variables de entorno o .env)")
+        sys.exit("Missing SUMO_ACCESS_ID / SUMO_ACCESS_KEY (environment variables or .env)")
     s = cfg["sumo"]
     client = SumoClient(s["api_endpoint"], os.environ["SUMO_ACCESS_ID"], os.environ["SUMO_ACCESS_KEY"],
                         s["poll_seconds"], s["job_timeout_minutes"])
@@ -103,12 +103,12 @@ def main():
             n, d = futs[f]
             try:
                 _, _, rows = f.result()
-                print(f"[{i}/{len(todo)}] {n} {d}: {rows} filas")
-            except Exception as e:  # un dia fallido no detiene el resto; se reintenta en la siguiente corrida
+                print(f"[{i}/{len(todo)}] {n} {d}: {rows} rows")
+            except Exception as e:  # a failed day does not stop the rest; retried on the next run
                 failed.append((n, d))
                 print(f"[{i}/{len(todo)}] {n} {d}: ERROR {e}")
     if failed:
-        sys.exit(f"{len(failed)} jobs fallaron; vuelve a correr el comando para reintentarlos")
+        sys.exit(f"{len(failed)} jobs failed; re-run the command to retry them")
 
 
 if __name__ == "__main__":

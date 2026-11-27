@@ -1,8 +1,8 @@
-// Latencia HTTP (ms) por proyecto/host cada 5 min. Solo lineas que traen tiempo de respuesta.
-//   Apache: ultimo numero de la linea = %D en microsegundos
-//   Nginx:  $request_time en segundos con 3 decimales, despues de una comilla
-// Se une con http_counts en Python por (_timeslice, proyecto, fuente, _sourcehost).
-// Columnas: _timeslice, proyecto, fuente, _sourcehost, timed_requests, p50_ms, p95_ms, p99_ms, max_ms
+// HTTP latency (ms) per project/host every 5 min. Only lines that include response time.
+//   Apache: last number on the line = %D in microseconds
+//   Nginx:  $request_time in seconds with 3 decimals, after a quote
+// Joined with http_counts in Python on (_timeslice, project, source, _sourcehost).
+// Columns: _timeslice, project, source, _sourcehost, timed_requests, p50_ms, p95_ms, p99_ms, max_ms
 (_sourceCategory=prod/*/apachelogs or _sourceCategory=prod/*/nginxlogs)
 | where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
 | parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) \S+(?<rest>.*)$"
@@ -11,8 +11,8 @@
 | parse regex field=rest "\" (?<time_s>\d+\.\d{3})" nodrop
 | where !isBlank(time_us) or !isBlank(time_s)
 | if(isBlank(time_s), num(time_us) / 1000, num(time_s) * 1000) as ms
-| parse field=_sourcecategory "prod/*/*" as proyecto, resto
-| if(resto matches "*nginxlogs", "nginx", "apache") as fuente
+| parse field=_sourcecategory "prod/*/*" as project, rest
+| if(rest matches "*nginxlogs", "nginx", "apache") as source
 | timeslice 5m
 | count as timed_requests, pct(ms, 50) as p50_ms, pct(ms, 95) as p95_ms, pct(ms, 99) as p99_ms, max(ms) as max_ms
-  by _timeslice, proyecto, fuente, _sourcehost
+  by _timeslice, project, source, _sourcehost
