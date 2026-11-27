@@ -1,0 +1,8 @@
+// Lineas por nivel en logs de aplicacion PHP/CodeIgniter ("NIVEL - fecha --> mensaje") cada 5 min.
+// Columnas: _timeslice, proyecto, _sourcehost, nivel, lineas
+_sourceCategory=prod/*/cilogs
+| parse regex "^(?<nivel>[A-Z]+) - " nodrop
+| if(isBlank(nivel), "OTRO", nivel) as nivel
+| parse field=_sourcecategory "prod/*/*" as proyecto, resto
+| timeslice 5m
+| count as lineas by _timeslice, proyecto, _sourcehost, nivel

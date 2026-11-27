@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: log-anomaly
+Version: 0.1.0
+Summary: Deteccion de anomalias en logs de produccion (Sumo Logic) con notificaciones a Teams
+Requires-Python: >=3.11

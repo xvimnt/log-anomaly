@@ -1,0 +1,33 @@
+# Configuracion de extraccion y entrenamiento.
+
+sumo:
+  # Endpoint de la API segun el deployment de Sumo (US1 = api.sumologic.com, US2 = api.us2.sumologic.com, ...).
+  # Se ve en la URL de Sumo: https://service.us2.sumologic.com -> api.us2.sumologic.com
+  api_endpoint: https://api.sumologic.com/api
+  time_zone: UTC          # todo se guarda en UTC; la hora local se calcula al crear features
+  max_parallel_jobs: 3    # trabajos de busqueda simultaneos (limite de Sumo: 200 por usuario, 4 req/s)
+  poll_seconds: 5
+  job_timeout_minutes: 60
+
+training:
+  lookback_days: 180      # 6 meses de historia
+  retrain_every: monthly  # los proyectos y sus logs cambian; se reentrena con la ventana mas reciente
+  timeslice: 5m
+
+# Queries a extraer. Cada una se corre un dia a la vez y se guarda en data/raw/<nombre>/<YYYY-MM-DD>.parquet
+queries:
+  http_counts:
+    file: queries/http_counts.sumo
+    keys: [_timeslice, proyecto, fuente, _sourcehost]
+  http_latency:
+    file: queries/http_latency.sumo
+    keys: [_timeslice, proyecto, fuente, _sourcehost]
+  ci_levels:
+    file: queries/ci_levels.sumo
+    keys: [_timeslice, proyecto, _sourcehost, nivel]
+  app_loglevel:
+    file: queries/app_loglevel.sumo
+    keys: [_timeslice, proyecto, _sourcecategory, _sourcehost, nivel]
+  source_volume:
+    file: queries/source_volume.sumo
+    keys: [_timeslice, proyecto, _sourcecategory, _sourcehost]

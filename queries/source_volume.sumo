@@ -1,0 +1,13 @@
+// Volumen de lineas por source/host cada 5 min, para TODOS los logs de aplicacion.
+// Sirve para detectar "este servicio/host dejo de loguear" o "esta logueando 10x" en proyectos
+// sin formato conocido (windows apps, receiver, cometd-listener, etc.).
+// Mismas exclusiones de sistema operativo que app_loglevel.
+// Columnas: _timeslice, proyecto, _sourcecategory, _sourcehost, lineas
+_sourceCategory=prod/*
+  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
+  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
+  !_sourceCategory=*hostmetrics !_sourceCategory=*iislogs
+  !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
+| parse field=_sourcecategory "prod/*/*" as proyecto, resto
+| timeslice 5m
+| count as lineas by _timeslice, proyecto, _sourcecategory, _sourcehost

@@ -1,0 +1,16 @@
+// Lineas por nivel (_loglevel que Sumo detecta solo) en logs de aplicacion que NO son apache/nginx/ci.
+// Cubre: rabbitmq, integration-py (pylogs/gunicorn), mmint, stella-cai, notify, mpers-tcp, applogs, etc.
+// Proyectos nuevos entran solos si tienen nivel de log.
+// Excluye logs del sistema operativo (varlogs, event/security/auth logs de Windows, hostmetrics) y AWS/seguridad.
+// Columnas: _timeslice, proyecto, _sourcecategory, _sourcehost, nivel, lineas
+_sourceCategory=prod/*
+  !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs
+  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
+  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
+  !_sourceCategory=*hostmetrics !_sourceCategory=*iislogs
+  !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
+| where !isBlank(_loglevel)
+| _loglevel as nivel
+| parse field=_sourcecategory "prod/*/*" as proyecto, resto
+| timeslice 5m
+| count as lineas by _timeslice, proyecto, _sourcecategory, _sourcehost, nivel

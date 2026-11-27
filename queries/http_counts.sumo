@@ -1,0 +1,14 @@
+// Requests y errores HTTP por proyecto/host cada 5 min (Apache + Nginx, todos los proyectos).
+// No calcula latencia a proposito: asi no se pierden proyectos que no registran tiempo de respuesta.
+// Columnas: _timeslice, proyecto, fuente, _sourcehost, requests, err_4xx, err_5xx
+(_sourceCategory=prod/*/apachelogs or _sourceCategory=prod/*/nginxlogs)
+| where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
+| parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) "
+| where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
+| parse field=_sourcecategory "prod/*/*" as proyecto, resto
+| if(resto matches "*nginxlogs", "nginx", "apache") as fuente
+| num(status) as status
+| if(status >= 500, 1, 0) as e5
+| if(status >= 400 and status < 500, 1, 0) as e4
+| timeslice 5m
+| count as requests, sum(e4) as err_4xx, sum(e5) as err_5xx by _timeslice, proyecto, fuente, _sourcehost
