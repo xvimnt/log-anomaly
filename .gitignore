@@ -5,3 +5,4 @@ models/
 exploration/output*/
 __pycache__/
 *.pyc
+reports/

@@ -1,0 +1,15 @@
+// MANUAL EXPORT (until the API key arrives). Same as ../http_counts.sumo but without _sourcehost,
+// so 1 week fits under the 100k-row UI export limit (~38k rows/week).
+// Run for ONE WEEK at a time, export from the Aggregates tab.
+// Columns: _timeslice, project, source, requests, err_4xx, err_5xx
+(_sourceCategory=prod/*/apachelogs or _sourceCategory=prod/*/nginxlogs)
+| where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
+| parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) "
+| where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
+| parse field=_sourcecategory "prod/*/*" as project, rest
+| if(rest matches "*nginxlogs", "nginx", "apache") as source
+| num(status) as status
+| if(status >= 500, 1, 0) as e5
+| if(status >= 400 and status < 500, 1, 0) as e4
+| timeslice 5m
+| count as requests, sum(e4) as err_4xx, sum(e5) as err_5xx by _timeslice, project, source
