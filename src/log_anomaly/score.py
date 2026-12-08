@@ -12,7 +12,8 @@ from pathlib import Path
 import pandas as pd
 
 from log_anomaly.data import load_all
-from log_anomaly.incidents import build_incidents, describe, to_alerts
+from log_anomaly import report
+from log_anomaly.incidents import build_incidents, describe, teams_card, to_alerts
 from log_anomaly.model import AnomalyModel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,8 @@ def main():
     ap.add_argument("--ci-levels")
     ap.add_argument("--model", default=str(ROOT / "models" / "demo" / "model.joblib"))
     ap.add_argument("--project", help="only show this project")
+    ap.add_argument("--report", nargs="?", const="auto",
+                    help="write an HTML report (default name: reports/report_<first input file>.html)")
     ap.add_argument("--keep-last", action="store_true",
                     help="also score the last 5-min slice (normally incomplete when the export runs mid-slice)")
     a = ap.parse_args()
@@ -66,6 +69,24 @@ def main():
     out = ROOT / "reports"
     out.mkdir(exist_ok=True)
     alerts.to_csv(out / "score_alerts.csv", index=False)
+
+    if a.report:
+        inputs = [f for f in (a.http_counts, a.http_latency, a.ci_levels) if f]
+        path = Path(a.report) if a.report != "auto" else out / f"report_{Path(inputs[0]).stem}.html"
+        t0, t1 = df["t"].min().tz_convert(LOCAL_TZ), df["t"].max().tz_convert(LOCAL_TZ) + pd.Timedelta("5min")
+        period = f"{t0:%b %d %H:%M}–{t1:%H:%M}" if t0.date() == t1.date() else f"{t0:%b %d}–{t1:%b %d}"
+        notes = []
+        if not a.keep_last:
+            notes.append("The last 5-minute slice of the export was excluded because it is usually incomplete.")
+        if unknown:
+            notes.append(f"{len(unknown)} series were not in the training data and were not scored: " + ", ".join(unknown[:5]))
+        meta = dict(period=period, rows=len(scored), projects=df["project"].nunique(), hosts=df["host"].nunique(),
+                    model_period=f"{model.trained_on[0][5:10]} → {model.trained_on[1][5:10]}",
+                    source="Inputs: " + ", ".join(Path(f).name for f in inputs), notes=notes)
+        high = alerts[alerts["severity"] == "high"] if len(alerts) else alerts
+        card = teams_card((high if len(high) else alerts).drop_duplicates("series")) if len(alerts) else None
+        report.build_score(path, meta=meta, alerts=alerts, scored=scored, card=card)
+        print(f"\nreport: {path}")
 
 
 if __name__ == "__main__":

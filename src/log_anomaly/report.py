@@ -75,6 +75,8 @@ def _nice_max(v):
 def incident_chart(scored, inc, hours=6, w=1080, h=230):
     """Actual values (dots, one per host and 5-min slice) against the learned normal range (band)."""
     lo_t, hi_t = inc["start"] - pd.Timedelta(hours=hours), inc["end"] + pd.Timedelta(hours=hours)
+    # don't draw empty space beyond the data we have (short exports)
+    lo_t, hi_t = max(lo_t, scored["t"].min()), min(hi_t, scored["t"].max() + pd.Timedelta("5min"))
     d = scored[(scored["series"] == inc["series"]) & (scored["t"] >= lo_t) & (scored["t"] <= hi_t)]
     band = d.groupby("t")[["expected_lo", "expected", "expected_hi"]].median()
     # fill the band on a regular grid so it is continuous even where the sampled export has gaps
@@ -100,11 +102,15 @@ def incident_chart(scored, inc, hours=6, w=1080, h=230):
         parts.append(f'<line x1="{L}" x2="{w - R}" y1="{yy:.1f}" y2="{yy:.1f}" stroke="var(--grid)" stroke-width="1"/>')
         parts.append(f'<text x="{L - 8}" y="{yy + 4:.1f}" text-anchor="end">{_esc(fmt(metric, v))}</text>')
     # x ticks every 2 hours (local time)
-    t = lo_t.ceil("2h")
+    step = next(s for s in ("10min", "15min", "30min", "1h", "2h", "6h")
+                if span / pd.Timedelta(s).total_seconds() <= 8)
+    t = lo_t.ceil(step)
     while t <= hi_t:
+        if x(t) > w - R - 30:   # a label this close to the edge would be clipped
+            break
         parts.append(f'<text x="{x(t):.1f}" y="{h - 6}" text-anchor="middle">'
                      f'{t.tz_convert(LOCAL_TZ).strftime("%a %H:%M")}</text>')
-        t += pd.Timedelta("2h")
+        t += pd.Timedelta(step)
     # expected band + median line
     top = " ".join(f"{x(t):.1f},{y(v):.1f}" for t, v in band["expected_hi"].items())
     bot = " ".join(f"{x(t):.1f},{y(v):.1f}" for t, v in band["expected_lo"][::-1].items())
@@ -230,6 +236,54 @@ windows apps, receivers...) need the API because they are too large to export by
 <li><b>Feedback.</b> “Useful / false alarm” buttons in Teams will be used to tune severity per team.</li>
 <li><b>Production.</b> AWS: scoring every 5 minutes, monthly retraining, models in S3, credentials in Secrets Manager.</li>
 </ul>
+<div id="tip"></div></div><script>{JS}</script></body></html>"""
+    with open(path, "w") as f:
+        f.write(doc)
+
+
+def build_score(path, *, meta, alerts, scored, card, top_n=8):
+    """Report for scoring any export with an already-trained model (no simulated failures)."""
+    per_series = alerts["series"].value_counts() if len(alerts) else pd.Series(dtype=int)
+    sev = alerts["severity"].astype(str).value_counts() if len(alerts) else pd.Series(dtype=int)
+    tiles = [
+        ("Period analyzed", meta["period"], f'{meta["rows"]:,} data points'),
+        ("Projects", meta["projects"], f'{meta["hosts"]} hosts'),
+        ("Alerts", len(alerts), ", ".join(f"{v} {k}" for k, v in sev.items()) or "nothing abnormal"),
+        ("Model", meta["model_period"], "training period"),
+    ]
+    tiles_html = "".join(f'<div class="tile"><div class="label">{_esc(a)}</div><div class="value">{_esc(b)}</div>'
+                         f'<div class="note">{_esc(c)}</div></div>' for a, b, c in tiles)
+    cards = []
+    for _, r in alerts.drop_duplicates("series").head(top_n).iterrows():
+        col, lab = SEV[str(r["severity"])]
+        when = (f'{r["start"].tz_convert(LOCAL_TZ).strftime("%a %b %d, %H:%M")}–'
+                f'{r["end"].tz_convert(LOCAL_TZ).strftime("%H:%M")}')
+        cards.append(
+            f'<div class="inc"><div class="head"><h3>{_esc(r["project"])} · {_esc(r["group"])} '
+            f'<span class="muted">({_esc(r["source"])})</span></h3>'
+            f'<span class="badge"><i class="dot" style="background:{col}"></i>{lab}</span></div>'
+            f'<div>{_esc(describe(r))}</div><div class="muted">{when} · hosts: {_esc(r["host_list"])}</div>'
+            f'{incident_chart(scored, r)}</div>')
+    table = "".join(
+        f'<tr><td>{_esc(SEV[str(r["severity"])][1])}</td><td>{_esc(r["project"])}</td>'
+        f'<td>{_esc(METRIC_LABEL[r["metric"]])}</td>'
+        f'<td>{r["start"].tz_convert(LOCAL_TZ).strftime("%a %b %d %H:%M")}</td>'
+        f'<td class="num">{_esc(fmt(r["metric"], r["value"]))}</td>'
+        f'<td class="num">{_esc(fmt(r["metric"], r["expected"]))}</td></tr>'
+        for _, r in alerts.iterrows())
+    notes = "".join(f"<li>{_esc(n)}</li>" for n in meta.get("notes", []))
+    body = (f'<p class="muted">Nothing abnormal in this period.</p>' if alerts.empty else
+            "".join(cards) + "<h2>What the Teams alert looks like</h2>" + teams_preview(card)
+            + "<h2>All alerts</h2><table><tr><th>Severity</th><th>Project</th><th>Metric</th><th>Start</th>"
+              f'<th class="num">Value</th><th class="num">Normal</th></tr>{table}</table>')
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>Log anomaly report – {_esc(meta["period"])}</title>
+<style>{CSS}</style></head><body><div class="viz-root">
+<h1>Log anomaly report</h1>
+<p class="sub">{_esc(meta["source"])}</p>
+<div class="tiles">{tiles_html}</div>
+<h2>Alerts</h2>
+{body}
+{f'<h2>Notes</h2><ul>{notes}</ul>' if notes else ''}
 <div id="tip"></div></div><script>{JS}</script></body></html>"""
     with open(path, "w") as f:
         f.write(doc)
