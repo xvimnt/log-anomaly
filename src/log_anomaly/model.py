@@ -73,6 +73,10 @@ class AnomalyModel:
             lo, hi = np.minimum(lo, med), np.maximum(hi, med)   # quantile models can cross
             y = to_model_space(metric, g["value"].to_numpy())
             spec = METRICS[metric]
+            if spec.get("max_normal") is not None:
+                cap = to_model_space(metric, spec["max_normal"])
+                med, hi = np.minimum(med, cap), np.minimum(hi, cap)
+                lo = np.minimum(lo, med)
             floor = MIN_SPREAD[spec["log"]]
             up = (y - hi) / np.maximum(hi - med, floor)
             down = (lo - y) / np.maximum(med - lo, floor)

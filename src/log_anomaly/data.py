@@ -24,7 +24,9 @@ RENAME = {"proyecto": "project", "fuente": "source", "nivel": "level", "lineas":
 METRICS = {
     "volume":      dict(log=True,  direction="both", min_ratio=3.0, min_delta=50,  unit="req/5min"),
     "rate_4xx":    dict(log=False, direction="up",   min_ratio=None, min_delta=0.10, unit="share"),
-    "rate_5xx":    dict(log=False, direction="up",   min_ratio=None, min_delta=0.03, unit="share"),
+    # max_normal: never learn a "normal" above this. A job that fails 90% every morning is a recurring
+    # problem, not normal behavior, so the model must not absorb it (found with apps-py at 08:15 daily).
+    "rate_5xx":    dict(log=False, direction="up",   min_ratio=None, min_delta=0.03, unit="share", max_normal=0.10),
     "p95_ms":      dict(log=True,  direction="up",   min_ratio=2.5, min_delta=300, unit="ms"),
     "error_lines": dict(log=True,  direction="up",   min_ratio=3.0, min_delta=50,  unit="lines/5min"),
 }
