@@ -3,116 +3,158 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log monitor</title>
+<title>Log Monitor · Affiliated</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#181818;--card:#222;--line:#333;--text:#ececec;--muted:#a3a3a3;--accent:#3b82f6;--good:#22a06b;--bad:#e5484d;--warn:#f5a524}
+:root{
+  /* Affiliated design system */
+  --navy:#03405D; --brand:#00447C; --indigo:#5051DB; --indigo-dk:#3E3FC0; --blue:#2D8FF7; --lav:#6F7EDB;
+  --text-2:#424242; --muted:#666; --line:#E3E6F2; --bg:#FFFFFF; --soft:#F5F6FE; --hero:#E8E8FB;
+  --shadow:0 6px 24px rgba(3,64,93,.08); --shadow-btn:0 4px 14px rgba(80,81,219,.35);
+  /* chart + status colors (validated: CVD-safe, always shipped with a shape/label) */
+  --good:#4C8C2B; --critical:#D63B3B; --warning:#E39B00; --scan:#5051DB; --other:#2D8FF7; --grid:#E9ECF5; --nodata:#9AA3B5;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:1180px;margin:0 auto;padding:32px}
-h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:0 0 4px;display:flex;gap:10px;align-items:center}
-.sub,.muted{color:var(--muted)}.sub{margin:0 0 24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:16px}
-.step{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:14px;font-weight:600}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:10px}
-.seg button{background:none;border:0;color:var(--text);padding:8px 22px;font:inherit;cursor:pointer;border-right:1px solid var(--line)}
-.seg button:last-child{border-right:0}.seg button.on{background:var(--accent);color:#fff;font-weight:600}
-ol.how{margin:10px 0 14px;padding-left:20px;color:var(--muted)}ol.how b{color:var(--text)}
-.q{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:170px 1fr auto;gap:14px;align-items:start}
-.q .name{font-family:ui-monospace,Menlo,monospace;font-weight:600}
-.q .tags{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
-.tag{font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
-.tag.req{border-color:var(--warn);color:var(--warn)}.tag.got{border-color:var(--good);color:var(--good)}
-.btns{display:flex;gap:8px}
-button.b{background:#2c2c2c;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
-button.b:hover{border-color:#555}button.b.done{border-color:var(--good);color:var(--good)}
-pre{grid-column:1/-1;margin:0;background:#141414;border:1px solid var(--line);border-radius:7px;padding:12px;font-size:12.5px;overflow:auto;max-height:320px;white-space:pre-wrap}
-#drop{border:2px dashed #444;border-radius:10px;padding:34px;text-align:center;cursor:pointer;margin-top:12px;transition:.15s}
-#drop.over{border-color:var(--accent);background:#1d2633}
-#drop b{font-size:17px}
-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
-td.x{width:30px}td.x button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:18px}
-.err{color:var(--bad)}.ok{color:var(--good)}.warn{color:var(--warn)}
-#gen,.genbtn{background:var(--accent);border:0;color:#fff;font:inherit;font-size:17px;font-weight:600;padding:12px 34px;border-radius:8px;cursor:pointer;margin-top:12px}
-#gen:disabled,.genbtn:disabled{background:#3a3a3a;color:#888;cursor:not-allowed}
-.spin{display:inline-block;width:16px;height:16px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text-2);font:500 15px/1.55 "Work Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3{color:var(--navy);font-weight:600;margin:0}
+button{font-family:inherit}
+.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+.muted{color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+/* header */
+header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+header .wrap{display:flex;align-items:center;gap:18px;height:74px}
+header img{height:40px;display:block}
+header .product{padding-left:18px;border-left:1px solid var(--line);color:var(--navy);font-weight:600;font-size:17px;letter-spacing:.2px}
+
+
+/* control panel */
+.panel{background:#fff;border-radius:15px;box-shadow:0 10px 40px rgba(3,64,93,.12);margin-top:32px;padding:26px 30px;position:relative}
+.ctrl{display:flex;flex-wrap:wrap;gap:22px 28px;align-items:flex-end}
+.ctrl label{display:block;font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--lav);margin-bottom:8px}
+.pills{display:inline-flex;background:var(--soft);border-radius:60px;padding:4px;gap:2px}
+.pills button{border:0;background:none;color:var(--navy);font-weight:500;font-size:14px;padding:8px 18px;border-radius:60px;cursor:pointer;white-space:nowrap}
+.pills button.on{background:var(--indigo);color:#fff;box-shadow:0 2px 8px rgba(80,81,219,.35)}
+.pills button:disabled{opacity:.4;cursor:not-allowed}
+.actions{display:flex;gap:28px;align-items:center;margin-top:22px}
+.cta{flex:none;background:var(--indigo);color:#fff;border:0;border-radius:4px;padding:15px 30px;font-size:15px;font-weight:600;
+     letter-spacing:1px;text-transform:uppercase;cursor:pointer;box-shadow:var(--shadow-btn);transition:.15s;white-space:nowrap}
+.cta:hover{background:var(--indigo-dk)}
+.cta:disabled{background:#B9BCE0;box-shadow:none;cursor:not-allowed}
+.note{font-size:13.5px;color:var(--muted);flex:1}
+.spin{display:inline-block;width:15px;height:15px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:10px}
 @keyframes s{to{transform:rotate(360deg)}}
-#result{display:none}
-#result iframe{width:100%;height:80vh;border:1px solid var(--line);border-radius:10px;background:#1b1b1b;margin-top:12px}
-.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-details summary{cursor:pointer;color:var(--muted);margin-top:10px}
+
+
+.ghost{background:#fff;border:1px solid var(--line);color:var(--navy);border-radius:4px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.ghost:hover{border-color:var(--indigo);color:var(--indigo)}
+pre{margin:6px 0 0;background:var(--soft);border-radius:8px;padding:12px;font-size:12px;overflow:auto;white-space:pre-wrap;color:var(--navy)}
+
+/* report */
+#report{display:none;padding:56px 32px 80px}
+.rhead{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.rhead h2{font-size:32px}
+.rhead h2 em{font-style:normal;color:var(--blue)}
+.rhead .links{margin-left:auto;display:flex;gap:10px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:var(--lav);margin-bottom:6px}
+.warnbox{margin-top:22px;border-radius:15px;background:#FFF8E6;border:1px solid #F3D58A;padding:16px 22px;color:#6B4A00}
+.warnbox b{color:#6B4A00}.warnbox ul{margin:6px 0 0;padding-left:20px}
+section.block{margin-top:44px}
+section.block > h2{font-size:24px;display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.count{font-size:13px;font-weight:600;padding:3px 10px;border-radius:60px;background:var(--soft);color:var(--indigo)}
+.count.bad{background:#FCE9E9;color:#A22424}
+.card{background:#fff;border-radius:15px;border:1px solid var(--line);box-shadow:var(--shadow);padding:22px 24px;margin-bottom:16px}
+.card .head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.card h3{font-size:18px}
+.card .when{font-size:13.5px;color:var(--muted);margin-top:2px}
+.badge{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:5px 12px;border-radius:60px;white-space:nowrap}
+.badge.fail{background:#FCE9E9;color:#A22424}.badge.ok{background:#E8F3E1;color:#2F6A16}
+.badge.scan{background:#ECEDFC;color:var(--indigo-dk)}.badge.traffic{background:#FFF4DC;color:#8A5A00}
+.badge.skip,.badge.pending{background:#F1F2F6;color:#555}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:26px;margin-top:14px;align-items:start}
+.ev{padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+.ev:first-child{border-top:0;padding-top:0}
+.ev .lab{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.8px;padding:2px 7px;border-radius:4px;margin-right:8px;vertical-align:1px}
+.lab.new{background:var(--critical);color:#fff}.lab.up{background:#FCE9E9;color:#A22424}
+.lab.gone{background:#E8F3E1;color:#2F6A16}.lab.trf{background:#FFF4DC;color:#8A5A00}
+.ev b{color:var(--navy);font-variant-numeric:tabular-nums}
+.sig{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text-2);margin-top:3px;word-break:break-word}
+.chartbox + .chartbox{margin-top:18px}
+.chartbox .ct{font-size:12px;font-weight:600;letter-spacing:.8px;text-transform:uppercase;color:var(--lav);margin-bottom:4px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:4px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.legend svg{vertical-align:-2px;margin-right:6px}
+svg{display:block;overflow:visible}
+svg text{font:500 11px "Work Sans",system-ui,sans-serif;fill:#7A8499}
+.empty{background:var(--soft);border-radius:15px;padding:22px 24px;color:var(--navy);display:flex;gap:12px;align-items:center}
+.empty::before{content:"✓";display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#E8F3E1;color:var(--good);font-weight:700;flex:none}
+.empty.neutral::before{content:"–";background:#F1F2F6;color:#777}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;font-weight:600;letter-spacing:.8px;text-transform:uppercase;color:var(--lav);padding:10px 12px;border-bottom:2px solid var(--line)}
+td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:hover td{background:#FAFAFF}
+.tablecard{padding:6px 10px}
+details>summary{cursor:pointer;color:var(--indigo);font-weight:600;font-size:14px;margin:10px 0;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸ "}
+details[open]>summary::before{content:"▾ "}
+#log,#faillog{max-height:400px}
+.err{color:var(--critical)}.warn{color:#8A5A00}
+#tip{position:fixed;pointer-events:none;background:#fff;color:var(--text-2);border-radius:10px;box-shadow:0 8px 28px rgba(3,64,93,.18);
+     padding:10px 13px;font-size:13px;max-width:380px;display:none;z-index:50;border:1px solid var(--line)}
+#tip b{color:var(--navy)}
+#tip .tt{font-weight:600;color:var(--navy);margin-bottom:3px}
+footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:13px}
+@media (max-width:900px){.pills{flex-wrap:wrap}.actions{flex-direction:column;align-items:flex-start}.grid2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<main>
-<h1>Log monitor</h1>
-<p class="sub">Checks Sumo Logic logs for deploys that introduced new or increased errors, and for new errors outside deploys.</p>
+<header><div class="wrap">
+  <img src="affiliated-logo.svg" alt="Affiliated">
+  <span class="product">Log Monitor</span>
+</div></header>
 
-<section class="card">
-  <h2><span class="step">1</span> Environment</h2>
-  <div class="seg" id="envs"></div>
-  <div class="muted" id="envnote" style="margin-top:8px"></div>
-</section>
-
-<section class="card">
-  <h2><span class="step">2</span> Get the data</h2>
-  <div class="seg" id="modes">
-    <button data-mode="auto">Automatic (Sumo Logic API)</button>
-    <button data-mode="manual">Upload exports</button>
+<div class="wrap">
+  <div class="panel">
+    <div class="ctrl">
+      <div><label>Environment</label><div class="pills" id="envs"></div></div>
+      <div><label>Report the last</label><div class="pills" id="hours">
+        <button data-h="0.25">15 min</button><button data-h="1">1 hour</button><button data-h="6">6 hours</button><button data-h="24">24 hours</button><button data-h="48">2 days</button></div></div>
+    </div>
+    <div class="actions"><div class="note" id="note"></div><button class="cta" id="go">Generate report</button></div>
   </div>
-</section>
-
-<div id="auto">
-<section class="card">
-  <h2><span class="step">3</span> Generate the report</h2>
-  <div class="muted">Downloads the latest data from Sumo Logic and reports deploys, new errors and traffic alerts of the last:</div>
-  <div class="seg" id="hours">
-    <button data-h="0.25">15 minutes</button><button data-h="1">1 hour</button><button data-h="6">6 hours</button><button data-h="24">24 hours</button><button data-h="48">2 days</button>
-  </div>
-  <div class="muted" style="margin-top:8px" id="autonote"></div>
-  <button id="genlive" class="genbtn">Generate report</button>
-</section>
 </div>
 
-<div id="manual">
-<section class="card">
-  <h2><span class="step">3</span> Run the queries in Sumo Logic</h2>
-  <ol class="how">
-    <li>Click <b>Copy</b> and paste the query in a new Sumo Logic search.</li>
-    <li>Set the time range to <b id="range">Last 2 days</b> and the parse mode to <b>Manual</b>.</li>
-    <li>Open the <b>Aggregates</b> tab and click <b>Export → CSV</b>.</li>
-  </ol>
-  <div id="queries"></div>
-</section>
+<div class="wrap" id="report">
+  <div class="rhead">
+    <div><div class="eyebrow" id="r-eyebrow"></div><h2 id="r-title"></h2><div class="muted" id="r-source" style="font-size:13.5px;margin-top:4px"></div></div>
+    <div class="links"><a class="ghost" id="r-html" target="_blank" style="text-decoration:none">HTML report ↗</a></div>
+  </div>
+  <div id="r-notes"></div>
 
-<section class="card">
-  <h2><span class="step">4</span> Drop the exported CSV files</h2>
-  <div class="muted">Any file name works: each file is recognized by its columns. Add them straight from the Downloads folder.</div>
-  <div id="drop"><b>Drag and drop CSV files here</b><div class="muted">or click to choose them</div></div>
-  <input type="file" id="pick" accept=".csv" multiple hidden>
-  <div id="msgs"></div>
-  <div id="files"></div>
-</section>
-
-<section class="card">
-  <h2><span class="step">5</span> Generate the report</h2>
-  <div class="muted" id="ready">Add at least one errors export (app_errors, ci_errors or http_errors).</div>
-  <button id="gen" class="genbtn" disabled>Generate report</button>
-</section>
+  <section class="block"><h2>Timeline</h2><div class="card" id="r-timeline"></div></section>
+  <section class="block"><h2>New errors outside deploys <span class="count" id="c-scan"></span></h2><div id="r-scan"></div></section>
+  <section class="block"><h2>Abnormal traffic <span class="count" id="c-traffic"></span></h2><div id="r-traffic"></div></section>
+  <details style="margin-top:30px"><summary>Run log</summary><pre id="log"></pre></details>
 </div>
 
-<section class="card" id="result">
-  <div class="row"><h2 style="margin:0">Report</h2><span id="summary" class="muted"></span>
-    <a id="open" target="_blank" style="margin-left:auto;color:var(--accent)">Open in a new tab ↗</a></div>
-  <iframe id="frame" title="Report"></iframe>
-  <details><summary>Run log</summary><pre id="log"></pre></details>
-</section>
-</main>
+<div class="wrap" id="failbox" hidden style="padding-top:40px;padding-bottom:40px">
+  <div class="card"><h3 class="err">The report could not be generated</h3><p class="muted">See the run log below.</p><pre id="faillog"></pre></div>
+</div>
+
+<footer><div class="wrap">Log Monitor · internal tool · data from Sumo Logic</div></footer>
+<div id="tip"></div>
 
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let cfg, env = "prod", files = [], queries = [], mode = "auto", hours = 24;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NS = "http://www.w3.org/2000/svg";
+let cfg, env = "prod", hours = 1;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -121,136 +163,288 @@ async function api(path, opts) {
   return j;
 }
 
+// ---------- controls ----------
 async function init() {
   cfg = await api("/api/config");
-  $("#range").textContent = `Last ${cfg.export_days} days`;
-  $("#envs").innerHTML = cfg.environments.map(e => `<button data-env="${e}">${e}</button>`).join("");
+  $("#envs").innerHTML = cfg.environments.map(e => `<button data-env="${e}">${e.toUpperCase()}</button>`).join("");
   $("#envs").onclick = e => { if (e.target.dataset.env) setEnv(e.target.dataset.env); };
-  $("#modes").onclick = e => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
   $("#hours").onclick = e => { if (e.target.dataset.h) setHours(+e.target.dataset.h); };
-  setHours(24);
-  setMode(cfg.api ? "auto" : "manual");
-  if (!cfg.api) $("#modes [data-mode=auto]").disabled = true;
-  await setEnv("prod");
-}
-
-function setMode(m) {
-  mode = m;
-  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
-  $("#auto").hidden = m !== "auto"; $("#manual").hidden = m !== "manual";
+  setHours(1);
+  updateNote();
+  // bookmarkable: ?env=prod&hours=1 preselects, &run=1 also generates the report
+  const u = new URLSearchParams(location.search);
+  if (u.get("hours") && $(`#hours [data-h="${u.get("hours")}"]`)) setHours(+u.get("hours"));
+  await setEnv(cfg.environments.includes(u.get("env")) ? u.get("env") : "prod");
+  if (u.get("run") && cfg.api) $("#go").click();
 }
 
 function setHours(h) {
   hours = h;
   document.querySelectorAll("#hours button").forEach(b => b.classList.toggle("on", +b.dataset.h === h));
-  $("#autonote").textContent = `Windows end at the last complete 15-minute slice. Errors are compared with the previous 7 days. The first report of an ` +
-    `environment downloads ${cfg.history_days} days of history and takes a few minutes; later ones take under a minute.`;
+  updateNote();
 }
 
 async function setEnv(e) {
   env = e;
   document.querySelectorAll("#envs button").forEach(b => b.classList.toggle("on", b.dataset.env === e));
-  $("#envnote").textContent = cfg.traffic_envs.includes(e)
-    ? "Errors, deploys and the traffic model are checked."
-    : `Errors and deploys are checked. The traffic model is not used in ${e} (it learned production traffic).`;
-  queries = await api(`/api/queries?env=${e}`);
-  renderQueries();
+  updateNote();
 }
 
-function renderQueries() {
-  const got = {};
-  files.forEach(f => got[f.query] = (got[f.query] || 0) + 1);
-  $("#queries").innerHTML = queries
-    .filter(q => q.name !== "http_counts" || cfg.traffic_envs.includes(env))
-    .map(q => `<div class="q">
-      <div><div class="name">${q.name}</div><div class="tags">
-        <span class="tag">${q.group}</span>
-        ${q.required ? '<span class="tag req">errors: at least one</span>' : '<span class="tag">optional</span>'}
-        ${got[q.name] ? `<span class="tag got">✓ ${got[q.name]} file${got[q.name] > 1 ? "s" : ""}</span>` : ""}</div></div>
-      <div class="muted">${esc(q.purpose)}</div>
-      <div class="btns"><button class="b" data-copy="${q.name}">Copy</button><button class="b" data-show="${q.name}">Show</button></div>
-      <pre hidden id="pre-${q.name}">${esc(q.text)}</pre></div>`).join("");
+function updateNote() {
+  if (!cfg) return;
+  $("#note").textContent = cfg.api ? "Pulls the latest logs from Sumo Logic. The first run per environment takes a few minutes."
+                                   : "Sumo Logic API keys missing: add SUMO_ACCESS_ID / SUMO_ACCESS_KEY to .env and restart.";
+  $("#go").disabled = !cfg.api;
 }
 
-$("#queries").onclick = async e => {
-  const c = e.target.dataset.copy, s = e.target.dataset.show;
-  if (s) { const p = $(`#pre-${s}`); p.hidden = !p.hidden; e.target.textContent = p.hidden ? "Show" : "Hide"; }
-  if (c) {
-    const text = queries.find(q => q.name === c).text;
-    try { await navigator.clipboard.writeText(text); }
-    catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
-    e.target.textContent = "Copied ✓"; e.target.classList.add("done");
-    setTimeout(() => { e.target.textContent = "Copy"; e.target.classList.remove("done"); }, 1800);
-  }
+$("#go").onclick = async () => {
+  const b = $("#go");
+  b.disabled = true;
+  b.innerHTML = '<span class="spin"></span>Checking Sumo Logic…';
+  try { showResult(await api(`/api/live?env=${env}&hours=${hours}`, {method: "POST"})); }
+  catch (err) { alert(err.message); }
+  finally { b.textContent = "Generate report"; updateNote(); }
 };
 
-// ---- files ----
-const drop = $("#drop");
-drop.onclick = () => $("#pick").click();
-$("#pick").onchange = e => upload([...e.target.files]);
-["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
-["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", e => upload([...e.dataTransfer.files]));
+// ---------- time helpers (server sends local wall-clock "YYYY-MM-DDTHH:MM") ----------
+const D = s => new Date(s);
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], DAY = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const pad = n => String(n).padStart(2, "0");
+const hm = s => { const d = D(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const day = s => { const d = D(s); return `${DAY[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}`; };
+const full = s => `${day(s)} ${hm(s)}`;
+const fmtN = v => v == null ? "–" : Number(v).toLocaleString(undefined, {maximumFractionDigits: 1});
 
-async function upload(list) {
-  const msgs = [];
-  for (const f of list) {
-    if (!f.name.toLowerCase().endsWith(".csv")) { msgs.push(`<div class="err">${esc(f.name)}: not a CSV file</div>`); continue; }
-    try {
-      files = await api(`/api/upload?session=${cfg.session}&name=${encodeURIComponent(f.name)}&mtime=${f.lastModified}`,
-                        {method: "POST", body: f});
-    } catch (err) { msgs.push(`<div class="err">${esc(err.message)}</div>`); }
+// ---------- tooltip ----------
+const tip = $("#tip");
+document.addEventListener("mousemove", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.style.display = "none"; return; }
+  tip.innerHTML = t.dataset.tip; tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - w - 10) + "px";
+  tip.style.top = (e.clientY + 16 + h > innerHeight ? e.clientY - h - 12 : e.clientY + 16) + "px";
+});
+
+// ---------- svg helpers ----------
+function svg(w, h, label) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", `0 0 ${w} ${h}`); s.setAttribute("width", "100%"); s.setAttribute("role", "img"); s.setAttribute("aria-label", label);
+  return s;
+}
+function el(parent, tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  parent.appendChild(e); return e;
+}
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+}
+function shape(g, kind, cx, cy, r, fill) {
+  const a = {fill, stroke: "#fff", "stroke-width": 2};
+  if (kind === "diamond") return el(g, "path", {...a, d: `M${cx},${cy - r * 1.3}L${cx + r * 1.3},${cy}L${cx},${cy + r * 1.3}L${cx - r * 1.3},${cy}Z`});
+  if (kind === "triangle") return el(g, "path", {...a, d: `M${cx},${cy - r * 1.2}L${cx + r * 1.15},${cy + r * .9}L${cx - r * 1.15},${cy + r * .9}Z`});
+  if (kind === "square") return el(g, "rect", {...a, x: cx - r, y: cy - r, width: 2 * r, height: 2 * r, rx: 2});
+  return el(g, "circle", {...a, cx, cy, r});
+}
+const swatch = (kind, color) => {
+  const p = {circle: `<circle cx="7" cy="7" r="5.5" fill="${color}"/>`, diamond: `<path d="M7,0L14,7L7,14L0,7Z" fill="${color}"/>`,
+             triangle: `<path d="M7,1L13.5,12.5L0.5,12.5Z" fill="${color}"/>`, square: `<rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="${color}"/>`}[kind];
+  return `<svg width="14" height="14" viewBox="0 0 14 14" style="display:inline-block">${p}</svg>`;
+};
+
+// ---------- charts ----------
+const KINDS = {deploy_ok: ["#4C8C2B", "circle", "Deploy OK"], deploy_fail: ["#D63B3B", "diamond", "Deploy with problems"],
+               scan: ["#5051DB", "triangle", "New errors outside a deploy"], traffic: ["#E39B00", "square", "Abnormal traffic"]};
+
+function timelineChart(box, events, start, end) {
+  if (!events.length) { box.innerHTML = '<div class="empty neutral">No deploys or alerts in the period.</div>'; return; }
+  const projects = [...new Set(events.map(e => e.project))].sort();
+  const w = 1120, L = 170, R = 20, T = 10, rh = 34, h = T + rh * projects.length + 30;
+  const t0 = D(start).getTime(), t1 = Math.max(D(end).getTime(), t0 + 60000);
+  // events that started before the period (a traffic alert still open) sit at its left edge
+  const x = t => L + Math.max(0, Math.min(1, (D(t).getTime() - t0) / (t1 - t0))) * (w - L - R);
+  const s = svg(w, h, "Timeline of deploys and alerts per project");
+  projects.forEach((p, i) => {
+    const y = T + i * rh + rh / 2;
+    if (i % 2 === 0) el(s, "rect", {x: 0, y: T + i * rh, width: w - R + 10, height: rh, fill: "#F8F8FE", rx: 6});
+    el(s, "text", {x: L - 14, y: y + 4, "text-anchor": "end", style: "font-size:12.5px;fill:#03405D;font-weight:600"}, p);
+    el(s, "line", {x1: L, x2: w - R, y1: y, y2: y, stroke: "var(--grid)"});
+  });
+  // time axis: quarter hours, hours or days depending on the period
+  const spanH = (t1 - t0) / 3.6e6, base = T + rh * projects.length;
+  const stepH = spanH <= 1.5 ? 0.25 : spanH <= 8 ? 1 : spanH <= 30 ? 3 : 24;
+  const step = stepH * 3.6e6, first = new Date(t0);
+  first.setMinutes(0, 0, 0); if (stepH === 24) first.setHours(0);
+  for (let t = first.getTime(); t <= t1; t += step) {
+    const d = new Date(t);
+    if (t < t0 || (stepH === 3 && d.getHours() % 3)) continue;
+    const xx = L + (t - t0) / (t1 - t0) * (w - L - R);
+    el(s, "line", {x1: xx, x2: xx, y1: T, y2: base, stroke: "var(--grid)", "stroke-dasharray": "2 4"});
+    const lab = stepH === 24 || (d.getHours() === 0 && d.getMinutes() === 0) ? `${DAY[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    el(s, "text", {x: xx, y: base + 18, "text-anchor": "middle"}, lab);
   }
-  $("#msgs").innerHTML = msgs.join("");
-  $("#pick").value = "";
-  renderFiles();
+  const order = {scan: 0, traffic: 1, deploy_ok: 2, deploy_fail: 3};
+  [...events].sort((a, b) => order[a.kind] - order[b.kind]).forEach(e => {
+    const [col, kind, label] = KINDS[e.kind] || ["#9AA3B5", "circle", e.kind];
+    const g = el(s, "g", {"data-tip": `<div class="tt">${esc(label)}</div><b>${esc(e.project)}</b> · ${full(e.time)}<br>${esc(e.text)}`});
+    const cx = x(e.time), cy = T + projects.indexOf(e.project) * rh + rh / 2;
+    el(g, "circle", {cx, cy, r: 13, fill: "transparent"});   // hit target bigger than the mark
+    shape(g, kind, cx, cy, 6.5, col);
+  });
+  box.innerHTML = ""; box.appendChild(s);
+  const used = new Set(events.map(e => e.kind));
+  box.insertAdjacentHTML("beforeend", `<div class="legend" style="margin-top:10px">${Object.entries(KINDS).filter(([k]) => used.has(k))
+    .map(([, [c, k, l]]) => `<span>${swatch(k, c)}${l}</span>`).join("")}</div>`);
 }
 
-async function removeFile(name) {
-  files = await api(`/api/delete?session=${cfg.session}&file=${encodeURIComponent(name)}`, {method: "POST"});
-  renderFiles();
+function errorChart(series, markLabel) {
+  // flagged signatures get the full height (they are often a sliver of all errors); all errors of the project
+  // sit below as a small context strip on the same time axis (two panels, never two y-scales on one)
+  const box = document.createElement("div"); box.className = "chartbox";
+  if (!series) return box;
+  const w = 620, L = 46, R = 10, T = 18, ph = 120, gap = 22, sh = 38, B = 22, pw = w - L - R, n = series.t.length;
+  const h = T + ph + gap + sh + B, base2 = T + ph + gap + sh;
+  const tot = series.t.map((_, i) => series.flagged[i] + series.other[i]);
+  const fmax = niceMax(Math.max(...series.flagged, 1) * 1.1), tmax = Math.max(...tot, 1), bw = pw / n;
+  const y = v => T + ph - v / fmax * ph, y2 = v => base2 - v / tmax * sh;
+  const s = svg(w, h, "Flagged errors and all errors every 15 minutes");
+  for (let i = 0; i <= 2; i++) {
+    const v = fmax * i / 2;
+    el(s, "line", {x1: L, x2: w - R, y1: y(v), y2: y(v), stroke: "var(--grid)"});
+    el(s, "text", {x: L - 8, y: y(v) + 4, "text-anchor": "end"}, fmtN(v));
+  }
+  el(s, "text", {x: L, y: T + ph + 15, style: "font-size:10.5px;fill:#6F7EDB;font-weight:600;letter-spacing:.6px"}, `ALL ERRORS OF THE PROJECT · MAX ${fmtN(tmax)}`);
+  el(s, "line", {x1: L, x2: w - R, y1: base2, y2: base2, stroke: "var(--grid)"});
+  series.t.forEach((t, i) => {
+    const x0 = L + i * bw + 1, f = series.flagged[i], a = tot[i], bwi = Math.max(bw - 2, 1);
+    const g = el(s, "g", {"data-tip": `<div class="tt">${full(t)}–${hm(new Date(D(t).getTime() + 9e5))}</div>Flagged errors: <b style="color:#A22424">${fmtN(f)}</b><br>All errors: <b>${fmtN(a)}</b>`});
+    el(g, "rect", {x: x0 - 1, y: T, width: bw, height: base2 - T, fill: "transparent"});
+    if (f) el(g, "rect", {x: x0, y: y(f), width: bwi, height: Math.max(T + ph - y(f), 1.5), rx: 2, fill: "var(--critical)"});
+    if (a) el(g, "rect", {x: x0, y: y2(a), width: bwi, height: Math.max(base2 - y2(a), 1), rx: 2, fill: "var(--other)", "fill-opacity": .45});
+    const d = D(t);
+    if (d.getMinutes() === 0 && (n <= 24 || d.getHours() % 2 === 0)) el(s, "text", {x: x0 + bw / 2, y: h - 5, "text-anchor": "middle"}, hm(t));
+  });
+  if (series.mark) {
+    const mx = L + (D(series.mark) - D(series.t[0])) / (D(series.t[n - 1]) - D(series.t[0]) + 9e5) * pw;
+    el(s, "line", {x1: mx, x2: mx, y1: T - 6, y2: base2, stroke: "var(--navy)", "stroke-width": 2, "stroke-dasharray": "4 3"});
+    el(s, "text", {x: mx + 5, y: T - 4, style: "fill:#03405D;font-weight:600"}, `${markLabel} ${hm(series.mark)}`);
+  }
+  box.innerHTML = `<div class="ct">Flagged errors every 15 minutes</div>`;
+  box.appendChild(s);
+  box.insertAdjacentHTML("beforeend", `<div class="legend"><span><i style="background:var(--critical)"></i>Flagged errors (listed on the left)</span>
+    <span><i style="background:var(--other);opacity:.45"></i>All errors of the project</span></div>`);
+  return box;
 }
 
-function renderFiles() {
-  $("#files").innerHTML = files.length ? `<table><tr><th>File</th><th>Recognized as</th><th>Rows</th><th>Projects</th><th>Time range</th><th></th></tr>
-    ${files.map(f => `<tr><td>${esc(f.original)}</td><td><b>${esc(f.query)}</b></td>
-      <td>${(f.rows ?? 0).toLocaleString()}${f.truncated ? ' <span class="warn">⚠ 100k limit: export a shorter range</span>' : ""}</td>
-      <td>${f.projects ?? ""}</td><td>${esc(f.range ?? "")}</td>
-      <td class="x"><button title="Remove" onclick="removeFile('${esc(f.file)}')">×</button></td></tr>`).join("")}</table>` : "";
-  const hasErrors = files.some(f => f.query.endsWith("_errors"));
-  $("#gen").disabled = !hasErrors;
-  $("#ready").textContent = hasErrors ? `${files.length} file${files.length > 1 ? "s" : ""} ready for ${env}.`
-                                      : "Add at least one errors export (app_errors, ci_errors or http_errors).";
-  renderQueries();
+function trafficChart(c) {
+  const box = document.createElement("div"); box.className = "chartbox";
+  if (!c || !c.t.length) return box;
+  const w = 620, h = 210, L = 54, R = 10, T = 14, B = 24, pw = w - L - R, ph = h - T - B;
+  const fmtV = v => c.rate ? (100 * v).toFixed(v < .1 ? 1 : 0) + "%" : c.metric === "p95_ms" ? (v >= 1000 ? (v / 1000).toFixed(1) + " s" : Math.round(v) + " ms") : fmtN(v);
+  let ymax = niceMax(Math.max(...c.points.map(p => p[1] ?? 0), ...c.hi.map(v => v ?? 0), 1e-9) * 1.08);
+  if (c.rate) ymax = Math.min(ymax, 1);
+  const t0 = D(c.t[0]).getTime(), t1 = D(c.t[c.t.length - 1]).getTime() + 3e5;
+  const x = t => L + (D(t).getTime() - t0) / (t1 - t0) * pw, y = v => T + ph - Math.min(v, ymax) / ymax * ph;
+  const s = svg(w, h, `${c.label} around the alert`);
+  el(s, "rect", {x: x(c.start), y: T, width: Math.max(x(c.end) - x(c.start), 3), height: ph, fill: "#FFF4DC"});
+  for (let i = 0; i <= 2; i++) {
+    const v = ymax * i / 2;
+    el(s, "line", {x1: L, x2: w - R, y1: y(v), y2: y(v), stroke: "var(--grid)"});
+    el(s, "text", {x: L - 8, y: y(v) + 4, "text-anchor": "end"}, fmtV(v));
+  }
+  const idx = c.t.map((_, i) => i).filter(i => c.lo[i] != null);
+  if (idx.length) {
+    const up = idx.map(i => `${x(c.t[i])},${y(c.hi[i])}`), dn = idx.slice().reverse().map(i => `${x(c.t[i])},${y(c.lo[i])}`);
+    el(s, "path", {d: `M${up.join("L")}L${dn.join("L")}Z`, fill: "var(--indigo)", "fill-opacity": .12});
+    el(s, "path", {d: "M" + idx.map(i => `${x(c.t[i])},${y(c.expected[i])}`).join("L"), fill: "none", stroke: "var(--indigo)", "stroke-width": 2});
+  }
+  const band = {}; c.t.forEach((t, i) => band[t] = [c.lo[i], c.hi[i], c.expected[i]]);
+  c.points.forEach(([t, v, host]) => {
+    if (v == null) return;
+    const b = band[t] || [], out = b[1] != null && (v > b[1] || v < b[0]);
+    el(s, "circle", {cx: x(t), cy: y(v), r: out ? 4 : 3, fill: out ? "var(--critical)" : "var(--navy)", "fill-opacity": out ? 1 : .35,
+      stroke: out ? "#fff" : "none", "stroke-width": 1.5,
+      "data-tip": `<div class="tt">${full(t)}</div>${esc(host)}<br>${esc(c.label)}: <b>${fmtV(v)}</b>` + (b[2] != null ? `<br>Normal: ${fmtV(b[0])} – ${fmtV(b[1])}` : "")});
+  });
+  const st = Math.max(1, Math.round((t1 - t0) / 3.6e6 / 6));
+  for (let t = Math.ceil(t0 / 3.6e6) * 3.6e6; t < t1; t += st * 3.6e6) el(s, "text", {x: x(new Date(t)), y: h - 6, "text-anchor": "middle"}, hm(new Date(t)));
+  box.innerHTML = `<div class="ct">${esc(c.label)} · every 5 minutes, per host</div>`;
+  box.appendChild(s);
+  box.insertAdjacentHTML("beforeend", `<div class="legend"><span><i style="background:var(--indigo);opacity:.25"></i>Normal range (model)</span>
+    <span><i style="background:var(--navy);opacity:.4;border-radius:50%"></i>Actual</span><span><i style="background:var(--critical);border-radius:50%"></i>Outside the range</span>
+    <span><i style="background:#FFF4DC;border:1px solid #F3D58A"></i>Alert window</span></div>`);
+  return box;
 }
 
-// ---- generate ----
+// ---------- report ----------
+function evidence(ev) {
+  if (!ev) return "";
+  const sig = x => `<div class="sig">${esc(x.text)}</div>`;
+  return [
+    ...ev.new.map(x => `<div class="ev"><span class="lab new">NEW</span><b>×${fmtN(x.hits)}</b> on ${x.hosts} host${x.hosts > 1 ? "s" : ""}${sig(x)}</div>`),
+    ...ev.spike.map(x => `<div class="ev"><span class="lab up">UP</span><b>×${fmtN(x.hits)}</b> <span class="muted">(normal ≈ ${fmtN(Math.round(x.usual))})</span>${sig(x)}</div>`),
+    ...ev.traffic.map(x => `<div class="ev"><span class="lab trf">TRAFFIC</span>${esc(x.group)} <span class="muted">(${esc(x.source)})</span><div style="margin-top:3px">${esc(x.text)}</div></div>`),
+    ...ev.gone.map(x => `<div class="ev"><span class="lab gone">GONE</span><span class="muted">before ≈ ${fmtN(Math.round(x.usual))}</span>${sig(x)}</div>`),
+  ].join("");
+}
+
+function card(head, when, badge, ev, charts) {
+  const c = document.createElement("div"); c.className = "card";
+  c.innerHTML = `<div class="head"><div><h3>${head}</h3><div class="when">${when}</div></div>${badge}</div>
+    <div class="grid2"><div class="evs">${ev}</div><div class="charts"></div></div>`;
+  charts.filter(Boolean).forEach(x => c.querySelector(".charts").appendChild(x));
+  return c;
+}
+
+const empty = (txt, neutral) => `<div class="empty${neutral ? " neutral" : ""}">${esc(txt.charAt(0).toUpperCase() + txt.slice(1))}</div>`;
+
+function renderReport(d, r) {
+  const m = d.meta, s = d.summary;
+  $("#r-eyebrow").textContent = `${m.env.toUpperCase()} · report`;
+  $("#r-title").innerHTML = `${esc(m.period)}${s.failed + s.findings + s.traffic ? "" : " <em>· all clear</em>"}`;
+  $("#r-source").textContent = m.source.split(" Inputs:")[0];
+  $("#r-html").href = r.report || "#"; $("#r-html").hidden = !r.report;
+  $("#r-notes").innerHTML = m.notes.length ? `<div class="warnbox"><b>⚠ Check before reading</b><ul>${m.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "";
+
+  timelineChart($("#r-timeline"), d.events, m.start, m.end);
+
+  $("#c-scan").textContent = s.findings;
+  const rs = $("#r-scan"); rs.innerHTML = d.findings.length ? "" : empty("No new errors outside deploys.");
+  d.findings.forEach(x => rs.appendChild(card(esc(x.project), `since ${full(x.time)} · no deploy in the hour before`,
+    `<span class="badge scan">▲ New errors</span>`, evidence(x.evidence), [errorChart(x.errors, "First seen")])));
+  if (d.more_findings.length) rs.insertAdjacentHTML("beforeend", `<details><summary>${d.more_findings.length} more (fewer occurrences)</summary>
+    <div class="card tablecard"><table><tr><th>Since</th><th>Project</th><th class="num">Hits</th><th>Main error</th></tr>
+    ${d.more_findings.map(x => `<tr><td style="white-space:nowrap">${full(x.time)}</td><td>${esc(x.project)}</td><td class="num">${fmtN(x.hits)}</td><td class="sig">${esc(x.text)}</td></tr>`).join("")}
+    </table></div></details>`);
+
+  $("#c-traffic").textContent = s.traffic;
+  const rt = $("#r-traffic"), modeled = cfg.traffic_envs.includes(m.env);
+  rt.innerHTML = d.traffic.length ? "" : empty(modeled ? "Traffic looks normal." : m.traffic_note, !modeled);
+  const SEV = {high: "▲ High", medium: "● Medium", low: "○ Low"};
+  d.traffic.forEach(x => rt.appendChild(card(`${esc(x.project)} <span class="muted" style="font-weight:500">· ${esc(x.group)} (${esc(x.source)})</span>`,
+    `${full(x.start)}–${hm(x.end)} · hosts: ${esc(x.hosts)}`, `<span class="badge traffic">${SEV[x.severity] || esc(x.severity)}</span>`,
+    `<div class="ev">${esc(x.text)}</div>`, [trafficChart(x.chart)])));
+  if (s.traffic > d.traffic.length) rt.insertAdjacentHTML("beforeend", `<p class="muted">Showing the ${d.traffic.length} strongest of ${s.traffic} alerts; the HTML report lists them all.</p>`);
+
+}
+
 function showResult(r) {
-  $("#result").style.display = "block";
   $("#log").textContent = r.log;
-  if (r.ok) {
-    $("#summary").textContent = r.summary;
-    $("#frame").src = r.report;
-    $("#open").href = r.report;
-    $("#frame").hidden = false; $("#open").hidden = false;
-    document.querySelector("#result details").open = false;
+  if (r.ok && r.data) {
+    $("#failbox").hidden = true;
+    $("#report").style.display = "block";
+    renderReport(r.data, r);
+    $("#report").scrollIntoView({behavior: "smooth"});
   } else {
-    $("#summary").innerHTML = '<span class="err">The report could not be generated. See the run log below.</span>';
-    $("#frame").hidden = true; $("#open").hidden = true;
-    document.querySelector("#result details").open = true;
+    $("#report").style.display = "none";
+    $("#failbox").hidden = false; $("#faillog").textContent = r.log;
+    $("#failbox").scrollIntoView({behavior: "smooth"});
   }
-  $("#result").scrollIntoView({behavior: "smooth"});
 }
-
-async function generate(button, url, busy) {
-  button.disabled = true; button.innerHTML = `<span class="spin"></span>${busy}`;
-  try { showResult(await api(url, {method: "POST"})); }
-  catch (err) { alert(err.message); }
-  finally { button.disabled = false; button.textContent = "Generate report"; }
-}
-
-$("#gen").onclick = () => generate($("#gen"), `/api/generate?session=${cfg.session}&env=${env}`, "Generating…");
-$("#genlive").onclick = () => generate($("#genlive"), `/api/live?env=${env}&hours=${hours}`, "Downloading from Sumo Logic and checking…");
 
 init();
 </script>

@@ -68,8 +68,9 @@ src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, 
 src/log_anomaly/monitor.py        every-15-min run: deploys + errors + traffic model -> HTML report and Teams
 src/log_anomaly/query.py          print/generate queries per environment
 src/log_anomaly/run_query.py      run any query through the Sumo API and save the CSV (exploration)
-frontend/server.py, static/        web page: copy queries, drop exports, generate the report
+frontend/server.py, static/        web page: pick environment and window, generate the report (Sumo API)
 src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports (demo, score, monitor)
+src/log_anomaly/payload.py        monitor result as JSON for the web page (which draws its own charts)
 data/sample/                      October sample used by the demo
 data/experiment/                  exports for experiments (e.g. fault injection)
 models/, reports/                 trained models and generated reports (not in git)
@@ -152,15 +153,16 @@ Always writes `reports/score_alerts.csv`.
 ```bash
 .venv/bin/python frontend/server.py        # open http://localhost:8765
 ```
-1. Pick the environment (prod, qa, dev).
-2. **Automatic** (needs `SUMO_ACCESS_ID` / `SUMO_ACCESS_KEY` in `.env`): pick how far back to report new errors
-   (15 min, 1 h, 6 h, 24 h, 2 days) and click **Generate report**. It downloads what is new from the Sumo API into
-   `data/live/<env>/` (the first time per environment: 8 days of history, a few minutes; then seconds) and shows the report.
-3. **Upload exports** (without API access): copy each query into Sumo Logic ("Last 2 days", Manual parse mode),
-   Aggregates tab → Export CSV, drag and drop the CSVs (any file name: each is recognized by its columns) and click
-   **Generate report**.
+Needs `SUMO_ACCESS_ID` / `SUMO_ACCESS_KEY` in `.env`. Pick the environment (prod, qa, dev) and how far back to report
+(15 min, 1 h, 6 h, 24 h, 2 days), then click **Generate report**. It downloads what is new from the Sumo API into
+`data/live/<env>/` (the first time per environment: 8 days of history, a few minutes; then seconds).
 
-Runs locally with the standard library only. Uploads are kept in `data/ui/` and removed after 2 days.
+The report is drawn on the page itself (Affiliated styling, own charts): a timeline, new errors outside deploys
+(flagged errors per 15 min) and abnormal traffic (against the model's normal range). The classic HTML report is still
+written and linked as **HTML report ↗**.
+Bookmarkable: `http://localhost:8765/?env=prod&hours=1&run=1` opens with prod / last hour and generates right away.
+
+Runs locally with the standard library only.
 
 ### 4. Monitor (the every-15-min run)
 
@@ -181,8 +183,10 @@ Live mode (needs the Sumo Access Key; to schedule every 15 min with cron / Event
 ```
 `--fetch` downloads only what is new for each query into `data/live/<env>/` (keeps `monitor.history_days` = 8 days)
 and reports new errors since the previous run, so each run is quick (under a minute). `--lookback N` reports the last
-N hours of data instead: `0.25` = the last complete 15-min slice, `1` = the last hour, `24` = the last day. The window
-ends at the last complete 15-min slice (not "now"); everything before it is only used as the baseline (7 days).
+N hours of data instead: `0.25` = the last complete 15-min slice, `1` = the last hour, `24` = the last day. Each run also
+downloads the slice in progress (and the one that just ended, since logs reach Sumo a few minutes late), so the
+15-minute report includes errors from a minute ago; its counts fill in on the next runs. The window takes whole
+15-min slices (at 12:01 "last 15 minutes" = 11:45–12:01); everything before it is only the baseline (7 days).
 ```bash
 .venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 0.25 --report   # last 15 minutes
 .venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 1 --report      # last hour
