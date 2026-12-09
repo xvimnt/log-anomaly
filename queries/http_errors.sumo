@@ -1,0 +1,23 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query http_errors --env qa
+// HTTP 5xx responses grouped by site and endpoint every 15 min, in the same format as the error queries, so a broken
+// endpoint is reported as a new error even when the app's own error log is not in Sumo (e.g. duchamp in dev only ships
+// its Apache access log). Site = access log file name (/var/log/apache2/dev5-duchamp_access.log -> devN-duchamp).
+// Signature = site + status + method + path, with ids replaced by N.
+// Columns: _timeslice, slice, project, signature, hits, hosts
+(_sourceCategory={{env}}/*/apachelogs or _sourceCategory={{env}}/*/nginxlogs)
+| where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
+| parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>5\d\d) "
+| where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
+| parse regex field=_sourcename "(?<site>[^/]+)$"
+| replace(site, /([_.-]?access)?([_.]log)?$/, "") as site
+| replace(site, /\d+/, "N") as site
+| replace(path, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as path
+| replace(path, /\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}\b/, "N") as path
+| replace(path, /\d+/, "N") as path
+| concat(site, " HTTP ", status, " ", method, " ", path) as signature
+| timeslice 15m
+| count as hits, count_distinct(_sourcehost) as hosts by _timeslice, project, signature
+| formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
+| fields _timeslice, slice, project, signature, hits, hosts
+| sort by slice asc

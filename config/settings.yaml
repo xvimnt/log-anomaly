@@ -47,4 +47,5 @@ monitor:
     app_restarts:  {file: queries/app_restarts.sumo,  pattern: "app_restarts*.csv"}
     ci_errors:     {file: queries/ci_errors.sumo,     pattern: "ci_errors*.csv"}
     app_errors:    {file: queries/app_errors.sumo,    pattern: "app_errors*.csv"}
+    http_errors:   {file: queries/http_errors.sumo,   pattern: "http_errors*.csv"}
     http_counts:   {file: queries/http_counts.sumo,   pattern: "http_counts*.csv"}

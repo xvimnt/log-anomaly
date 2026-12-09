@@ -41,6 +41,8 @@ PURPOSE = {
     "app_errors": ("Errors", True, "ERROR/CRITICAL/FATAL lines of every application log except PHP (integration-py, "
                    "rabbitmq, mmint, notify, ...), grouped by error signature every 15 min."),
     "ci_errors": ("Errors", True, "ERROR lines of the PHP/CodeIgniter apps, grouped by error signature every 15 min."),
+    "http_errors": ("Errors", True, "HTTP 5xx responses per site and endpoint, from the Apache/Nginx access logs. "
+                    "Catches broken endpoints of apps whose error log is not in Sumo (e.g. duchamp in dev)."),
     "deploy_builds": ("Deploys", False, "Build ids in code paths (live-N, build-portal-N): a new id means a deploy."),
     "host_starts": ("Deploys", False, "New blue/green host groups (-BuildN): a new group means a deploy."),
     "app_restarts": ("Deploys", False, "All workers of an app restarting together (mmint): a deploy."),
@@ -71,9 +73,12 @@ def identify(path, filename):
             if not kind.startswith("errors"):
                 return kind, head
             name = filename.lower()
-            if "ci_errors" in name or "app_errors" in name:
-                return ("ci_errors" if "ci_errors" in name else "app_errors"), head
+            for q in ("http_errors", "ci_errors", "app_errors"):
+                if q in name:
+                    return q, head
             sig = head["signature" if "signature" in cols else "firma"].astype(str)
+            if "line" not in cols and "linea" not in cols or sig.str.contains(r" HTTP 5\d\d ", regex=True).mean() > 0.5:
+                return "http_errors", head
             return ("app_errors" if sig.str.contains(r"^\S+\.log\b", regex=True).mean() > 0.5 else "ci_errors"), head
     if {"requests", "err_4xx"} <= cols:
         raise ValueError("this export has no _sourcehost column: use the http_counts query from this page")

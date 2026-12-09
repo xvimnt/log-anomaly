@@ -75,7 +75,7 @@ details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 
 <section class="card">
   <h2><span class="step">4</span> Generate the report</h2>
-  <div class="muted" id="ready">Add at least one errors export (app_errors or ci_errors).</div>
+  <div class="muted" id="ready">Add at least one errors export (app_errors, ci_errors or http_errors).</div>
   <button id="gen" disabled>Generate report</button>
 </section>
 
@@ -177,10 +177,10 @@ function renderFiles() {
       <td>${(f.rows ?? 0).toLocaleString()}${f.truncated ? ' <span class="warn">⚠ 100k limit: export a shorter range</span>' : ""}</td>
       <td>${f.projects ?? ""}</td><td>${esc(f.range ?? "")}</td>
       <td class="x"><button title="Remove" onclick="removeFile('${esc(f.file)}')">×</button></td></tr>`).join("")}</table>` : "";
-  const hasErrors = files.some(f => f.query === "app_errors" || f.query === "ci_errors");
+  const hasErrors = files.some(f => f.query.endsWith("_errors"));
   $("#gen").disabled = !hasErrors;
   $("#ready").textContent = hasErrors ? `${files.length} file${files.length > 1 ? "s" : ""} ready for ${env}.`
-                                      : "Add at least one errors export (app_errors or ci_errors).";
+                                      : "Add at least one errors export (app_errors, ci_errors or http_errors).";
   renderQueries();
 }
 

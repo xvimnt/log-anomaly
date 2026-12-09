@@ -37,6 +37,7 @@ Before the first download, **run each query in the Sumo UI for 1 hour** and chec
 | `app_restarts.sumo` | start-up lines per host (all hosts restarting all their workers together = a deploy; a single worker recycled is not) | apps without a build id: mmint (integration-mm-fa) |
 | `ci_errors.sumo` | ERROR lines by signature (message + PHP line), 15-min slices | PHP/CodeIgniter apps |
 | `app_errors.sumo` | ERROR/CRITICAL/FATAL lines by signature (log file + code file + message + line), 15-min slices | every other app log: integration-py, rabbitmq, mmint, apps-py, data-api, phi-service, stella-cai, notify, ... (new projects automatically) |
+| `http_errors.sumo` | HTTP 5xx responses by signature (site + status + method + path), 15-min slices | every Apache/Nginx site; catches broken endpoints of apps whose error log is not in Sumo (duchamp in dev only ships its access log) |
 
 **Environments.** `queries/*.sumo` are the source of truth and use `{{env}}` (default `prod`).
 `queries/qa/` and `queries/dev/` are generated copies, ready to paste in the Sumo UI:

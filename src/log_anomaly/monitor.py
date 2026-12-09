@@ -140,12 +140,12 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
     print(f"{env} · {folder}: " + ", ".join(f"{k} {len(v)}" for k, v in files.items()))
 
     deploys = detect(_read(files["deploy_builds"]), _read(files["host_starts"]), _read(files["app_restarts"]))
-    err_files = files["ci_errors"] + files["app_errors"]
+    err_files = files["ci_errors"] + files["app_errors"] + files.get("http_errors", [])
     errors = dc.load_errors(err_files, since, until) if err_files else None
 
     scored = inc = None
     alerts = pd.DataFrame()
-    notes = []
+    notes = list(errors.attrs.get("warnings", [])) if errors is not None else []
     if env in cfg["traffic_envs"] and files["http_counts"]:
         scored, inc, alerts, model = traffic(files["http_counts"], ROOT / cfg["traffic_model"], drop_last=not live)
         traffic_note = f"model trained {model.trained_on[0][:10]} → {model.trained_on[1][:10]}"
@@ -189,7 +189,7 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         if not any(r["verdict"] in ("ok", "fail") for _, r in checked) and len(checked):
             notes.append("No deploy had enough error data around it (24 h before and 15 min after).")
         if errors is None:
-            notes.append("No error exports (ci_errors / app_errors).")
+            notes.append("No error exports (app_errors / ci_errors / http_errors).")
         meta = dict(env=env, start=start, end=end, period=f"{start:%b %d %H:%M} – {end:%b %d %H:%M}",
                     source="Inputs: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
                            + (" …" if sum(map(len, files.values())) > 12 else ""),

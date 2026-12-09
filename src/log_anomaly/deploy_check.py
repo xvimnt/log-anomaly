@@ -60,7 +60,7 @@ def load_errors(paths, since=None, until=None):
     e["t"] = pd.to_datetime(e["slice"])
     # time covered by each export, per project: files can leave gaps between them (Nov 15-17 and Dec 1-3)
     span = e.groupby("file")["t"].agg(["min", "max"])
-    rng = {}
+    rng, warnings = {}, []
     for f in files:
         if f.name not in span.index:
             continue
@@ -69,12 +69,22 @@ def load_errors(paths, since=None, until=None):
             lo = min(lo, pd.Timestamp(since)) if since else lo
             hi = max(hi + SLICE, pd.Timestamp(until)) if until else hi + SLICE
         else:
+            first = lo
             lo, hi = export_range(f, lo, hi)
+            if first - lo > (hi - lo) * 0.75:
+                # rows only in the last quarter of the assumed range: often the search ran for a shorter range,
+                # and then every steady error looks new
+                warnings.append(f"{f.name}: rows only from {first:%b %d %H:%M}. If the Sumo search covered less than "
+                                f"{(hi - lo).days} days, errors that were already there will be flagged as new: "
+                                f"export it again with \"Last {(hi - lo).days} days\".")
         rng[f.name] = (lo, hi)
         print(f"  {f.name}: covers {lo:%b %d %H:%M} -> {hi:%b %d %H:%M}")
     e.attrs["coverage"] = {p: [rng[f] for f in g["file"].unique()] for p, g in e.groupby("project")}
     e.attrs["range"] = (min(r[0] for r in rng.values()), max(r[1] for r in rng.values()))
-    e["line"] = e["line"].fillna("")
+    e.attrs["warnings"] = warnings
+    for w in warnings:
+        print("  WARNING " + w)
+    e["line"] = e["line"].fillna("") if "line" in e else ""   # http_errors has no code line
     e["sig"] = e["signature"] + "|" + e["line"]
     attrs = dict(e.attrs)
     e = e[~e["signature"].str.contains("|".join(IGNORE), regex=True)].copy()
