@@ -2,15 +2,15 @@
 // ERROR lines in PHP/CodeIgniter logs grouped by signature, every 15 min, to compare before/after each deploy.
 // Signature = message with numbers replaced by N (ids, dates, build numbers), plus the PHP line number kept apart.
 // Production: runs every 15 min (deploy check). Manually: run over a few days and export the Aggregates tab.
-// Columns: _timeslice, slice, project, firma, linea, veces, hosts
+// Columns: _timeslice, slice, project, signature, line, hits, hosts
 _sourceCategory={{env}}/*/cilogs "ERROR - "
 | parse regex "^ERROR - \S+ \S+ --> (?<msg>.*)$"
-| parse regex field=msg "\.php(?: on line)? (?<linea>\d+)" nodrop
+| parse regex field=msg "\.php(?: on line)? (?<line>\d+)" nodrop
 | parse field=_sourcecategory "{{env}}/*/*" as project, rest
-| replace(msg, /\d+/, "N") as firma
-| substring(firma, 0, 300) as firma
+| replace(msg, /\d+/, "N") as signature
+| substring(signature, 0, 300) as signature
 | timeslice 15m
-| count as veces, count_distinct(_sourcehost) as hosts by _timeslice, project, firma, linea
+| count as hits, count_distinct(_sourcehost) as hosts by _timeslice, project, signature, line
 | formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
-| fields _timeslice, slice, project, firma, linea, veces, hosts
+| fields _timeslice, slice, project, signature, line, hits, hosts
 | sort by slice asc

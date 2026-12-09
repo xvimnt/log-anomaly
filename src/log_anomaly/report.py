@@ -293,8 +293,8 @@ def build_score(path, *, meta, alerts, scored, card, top_n=8):
 # Monitor report (python -m log_anomaly.monitor): deploys checked, new errors outside deploys, traffic anomalies.
 # Times of deploys and error slices are naive local time (America/New_York); traffic times are tz-aware UTC.
 
-VERDICT = {"fail": ("var(--critical)", "✖ Problemas"), "ok": ("var(--good)", "✔ OK"),
-           "skip": ("var(--text-muted)", "– Sin datos"), "pending": ("var(--warning)", "◷ En curso")}
+VERDICT = {"fail": ("var(--critical)", "✖ Problems"), "ok": ("var(--good)", "✔ OK"),
+           "skip": ("var(--text-muted)", "– No data"), "pending": ("var(--warning)", "◷ In progress")}
 MONITOR_CSS = """
 .bars rect.hit{fill:transparent}.bars rect.hit:hover+rect{opacity:.8}
 details.inc summary{cursor:pointer;list-style:none}details.inc summary::-webkit-details-marker{display:none}
@@ -318,14 +318,14 @@ def error_chart(errors, project, mark, sigs=(), before="3h", after="75min", w=10
     lo, hi = mark - pd.Timedelta(before), mark + pd.Timedelta(after)
     e = errors[(errors["project"] == project) & (errors["t"] >= lo.floor("15min")) & (errors["t"] < hi)]
     grid = pd.date_range(lo.floor("15min"), hi, freq="15min", inclusive="left")
-    flagged = e[e["sig"].isin(sigs)].groupby("t")["veces"].sum().reindex(grid, fill_value=0)
-    rest = e[~e["sig"].isin(sigs)].groupby("t")["veces"].sum().reindex(grid, fill_value=0)
+    flagged = e[e["sig"].isin(sigs)].groupby("t")["hits"].sum().reindex(grid, fill_value=0)
+    rest = e[~e["sig"].isin(sigs)].groupby("t")["hits"].sum().reindex(grid, fill_value=0)
     ymax = _nice_max(max((flagged + rest).max(), 1) * 1.1)
     L, R, T, B = 64, 12, 10, 24
     pw, ph = w - L - R, h - T - B
     bw = pw / len(grid)
     y = lambda v: T + ph - v / ymax * ph
-    p = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="Errores de {_esc(project)} cada 15 minutos">']
+    p = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{_esc(project)} errors every 15 minutes">']
     for i in range(3):
         v = ymax * i / 2
         p.append(f'<line x1="{L}" x2="{w - R}" y1="{y(v):.1f}" y2="{y(v):.1f}" stroke="var(--grid)"/>'
@@ -333,8 +333,8 @@ def error_chart(errors, project, mark, sigs=(), before="3h", after="75min", w=10
     p.append('<g class="bars">')
     for i, t in enumerate(grid):
         x0, f, r = L + i * bw + 1, flagged[t], rest[t]
-        tip = (f"<b>{t:%a %b %d %H:%M}</b><br>Errores: <b>{f + r:,}</b>"
-               + (f"<br>Marcados: <b>{f:,}</b>" if f else ""))
+        tip = (f"<b>{t:%a %b %d %H:%M}</b><br>Errors: <b>{f + r:,}</b>"
+               + (f"<br>Flagged: <b>{f:,}</b>" if f else ""))
         # stacked: blue (other errors) at the bottom, flagged on top, 2px surface gap between segments
         if r:
             p.append(f'<rect x="{x0:.1f}" y="{y(r):.1f}" width="{bw - 2:.1f}" height="{max(ph + T - y(r), 1):.1f}" '
@@ -352,27 +352,27 @@ def error_chart(errors, project, mark, sigs=(), before="3h", after="75min", w=10
         if t.minute == 0:
             p.append(f'<text x="{L + i * bw:.1f}" y="{h - 6}" text-anchor="middle">{t:%H:%M}</text>')
     p.append("</svg>")
-    legend = ('<div class="legend"><span><i class="sw" style="background:var(--series-1);opacity:.55"></i>Otros errores</span>'
-              + ('<span><i class="sw" style="background:var(--critical)"></i>Errores marcados (nuevos o que subieron)</span>' if len(sigs) else "")
-              + '<span><i class="sw" style="background:none;border-top:2px dashed var(--text-primary);height:0"></i>Deploy / inicio</span></div>')
+    legend = ('<div class="legend"><span><i class="sw" style="background:var(--series-1);opacity:.55"></i>Other errors</span>'
+              + ('<span><i class="sw" style="background:var(--critical)"></i>Flagged errors (new or increased)</span>' if len(sigs) else "")
+              + '<span><i class="sw" style="background:none;border-top:2px dashed var(--text-primary);height:0"></i>Deploy / start</span></div>')
     return "".join(p) + legend
 
 
 def timeline_chart(events, start, end, w=1080):
     """One row per project; one marker per event (deploy OK / deploy with problems / new errors / traffic)."""
     if events.empty:
-        return '<p class="muted">Sin eventos en el periodo.</p>'
+        return '<p class="muted">No events in the period.</p>'
     kinds = {"deploy_ok": ("var(--good)", "circle", "Deploy OK"),
-             "deploy_fail": ("var(--critical)", "diamond", "Deploy con problemas"),
-             "deploy_skip": ("var(--text-muted)", "circle", "Deploy sin datos para revisar"),
-             "scan": ("var(--serious)", "triangle", "Errores nuevos fuera de deploy"),
-             "traffic": ("var(--warning)", "square", "Tráfico anormal")}
+             "deploy_fail": ("var(--critical)", "diamond", "Deploy with problems"),
+             "deploy_skip": ("var(--text-muted)", "circle", "Deploy without data to check"),
+             "scan": ("var(--serious)", "triangle", "New errors outside a deploy"),
+             "traffic": ("var(--warning)", "square", "Abnormal traffic")}
     projects = sorted(events["project"].unique())
     L, R, T, rh = 170, 16, 8, 28
     h = T + rh * len(projects) + 26
     span = max((end - start).total_seconds(), 1)
     x = lambda t: L + (t - start).total_seconds() / span * (w - L - R)
-    p = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="Línea de tiempo de eventos por proyecto">']
+    p = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="Timeline of events per project">']
     for i, pr in enumerate(projects):
         yy = T + i * rh + rh / 2
         p.append(f'<line x1="{L}" x2="{w - R}" y1="{yy}" y2="{yy}" stroke="var(--grid)"/>'
@@ -413,17 +413,17 @@ def timeline_chart(events, start, end, w=1080):
 def _evidence(r, errors_short):
     out = []
     for _, x in r.get("new", pd.DataFrame()).head(6).iterrows():
-        out.append(f'<div class="ev"><span class="tag">NUEVO</span><b>x{x["veces"]:,}</b> en {x["hosts"]} servidor(es)'
-                   f'<div class="sig">{_esc(errors_short(x["firma"], x["linea"], 300))}</div></div>')
+        out.append(f'<div class="ev"><span class="tag">NEW</span><b>x{x["hits"]:,}</b> on {x["hosts"]} host(s)'
+                   f'<div class="sig">{_esc(errors_short(x["signature"], x["line"], 300))}</div></div>')
     for _, x in r.get("spike", pd.DataFrame()).head(6).iterrows():
-        out.append(f'<div class="ev"><span class="tag">SUBIÓ</span><b>x{x["veces"]:,}</b> (normal ≈ {x["usual"]:.0f})'
-                   f'<div class="sig">{_esc(errors_short(x["firma"], x["linea"], 300))}</div></div>')
+        out.append(f'<div class="ev"><span class="tag">UP</span><b>x{x["hits"]:,}</b> (normal ≈ {x["usual"]:.0f})'
+                   f'<div class="sig">{_esc(errors_short(x["signature"], x["line"], 300))}</div></div>')
     for _, x in r.get("traffic", pd.DataFrame()).head(4).iterrows():
-        out.append(f'<div class="ev"><span class="tag">TRÁFICO</span>{_esc(x["group"])} ({_esc(x["source"])}): '
+        out.append(f'<div class="ev"><span class="tag">TRAFFIC</span>{_esc(x["group"])} ({_esc(x["source"])}): '
                    f'{_esc(describe(x))}</div>')
     for _, x in r.get("gone", pd.DataFrame()).head(3).iterrows():
-        out.append(f'<div class="ev"><span class="tag">YA NO OCURRE</span>antes ≈ {x["usual"]:.0f}'
-                   f'<div class="sig">{_esc(errors_short(x["firma"], x["linea"], 200))}</div></div>')
+        out.append(f'<div class="ev"><span class="tag">GONE</span>before ≈ {x["usual"]:.0f}'
+                   f'<div class="sig">{_esc(errors_short(x["signature"], x["line"], 200))}</div></div>')
     return "".join(out)
 
 
@@ -436,17 +436,17 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
     errors: loaded error slices or None, errors_short: deploy_check.short (signature -> readable text)."""
     n_fail = sum(r["verdict"] == "fail" for _, r in deploys)
     n_checked = sum(r["verdict"] in ("ok", "fail") for _, r in deploys)
-    tiles = [("Periodo", meta["period"], meta["env"].upper()),
-             ("Deploys revisados", n_checked, (f"{n_fail} con problemas" if n_fail else "ninguno con problemas")
-              + (f" · {len(deploys) - n_checked} sin datos" if len(deploys) > n_checked else "")),
-             ("Errores nuevos fuera de deploys", len(findings), "momentos con errores nuevos o que subieron"),
-             ("Tráfico anormal", len(traffic_alerts), meta.get("traffic_note", "modelo de tráfico"))]
+    tiles = [("Period", meta["period"], meta["env"].upper()),
+             ("Deploys checked", n_checked, (f"{n_fail} with problems" if n_fail else "none with problems")
+              + (f" · {len(deploys) - n_checked} without data" if len(deploys) > n_checked else "")),
+             ("New errors outside deploys", len(findings), "moments with new or increased errors"),
+             ("Abnormal traffic", len(traffic_alerts), meta.get("traffic_note", "traffic model"))]
     tiles_html = "".join(f'<div class="tile"><div class="label">{_esc(a)}</div><div class="value">{_esc(b)}</div>'
                          f'<div class="note">{_esc(c)}</div></div>' for a, b, c in tiles)
 
     ev = [dict(project=d["project"], time=d["time"], kind=f"deploy_{r['verdict']}", text=str(d["builds"]))
           for d, r in deploys if r["verdict"] in ("ok", "fail")]
-    ev += [dict(project=p, time=t, kind="scan", text=", ".join(errors_short(x["firma"], x["linea"], 60)
+    ev += [dict(project=p, time=t, kind="scan", text=", ".join(errors_short(x["signature"], x["line"], 60)
                                                             for _, x in pd.concat([r["new"], r["spike"]]).head(2).iterrows()))
            for p, t, r in findings]
     ev += [dict(project=a["project"], time=_local(a["start"]), kind="traffic", text=describe(a))
@@ -461,8 +461,8 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
             continue
         col, lab = VERDICT[r["verdict"]]
         n = lambda k: len(r.get(k, []))
-        summary = ", ".join(s for s in (f"{n('new')} nuevos" if n("new") else "", f"{n('spike')} subieron" if n("spike") else "",
-                                        "tráfico anormal" if n("traffic") else "", r.get("reason", "")) if s) or "sin cambios"
+        summary = ", ".join(s for s in (f"{n('new')} new" if n("new") else "", f"{n('spike')} increased" if n("spike") else "",
+                                        "abnormal traffic" if n("traffic") else "", r.get("reason", "")) if s) or "no changes"
         rows.append(f'<tr><td>{d["time"]:%a %b %d %H:%M}</td><td>{_esc(d["project"])}</td><td class="sig">{_esc(d["builds"])}</td>'
                     f'<td><span class="badge"><i class="dot" style="background:{col}"></i>{lab}</span></td><td>{_esc(summary)}</td></tr>')
         if r["verdict"] == "fail":
@@ -472,22 +472,22 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
             tchart = incident_chart(scored, tr.iloc[0], hours=3) if scored is not None and len(tr) else ""
             cards.append(f'<div class="inc"><div class="head"><h3>{_esc(d["project"])} · deploy {_esc(d["builds"])}</h3>'
                          f'<span class="badge"><i class="dot" style="background:{col}"></i>{lab}</span></div>'
-                         f'<div class="muted">{d["time"]:%a %b %d %H:%M} · señal: {_esc(d.get("signal", ""))}</div>'
+                         f'<div class="muted">{d["time"]:%a %b %d %H:%M} · signal: {_esc(d.get("signal", ""))}</div>'
                          f'{_evidence(r, errors_short)}{chart}{tchart}</div>')
 
     # the biggest first; the rest in a table (a long scan can find hundreds of moments)
-    weight = lambda f: f[2]["new"]["veces"].sum() + f[2]["spike"]["veces"].sum()
+    weight = lambda f: f[2]["new"]["hits"].sum() + f[2]["spike"]["hits"].sum()
     ranked = sorted(findings, key=weight, reverse=True)
     rest = "".join(
         f'<tr><td>{t:%a %b %d %H:%M}</td><td>{_esc(p)}</td><td class="num">{weight((p, t, r)):,}</td>'
-        f'<td class="sig">{_esc(errors_short(*pd.concat([r["new"], r["spike"]]).iloc[0][["firma", "linea"]], 140))}</td></tr>'
+        f'<td class="sig">{_esc(errors_short(*pd.concat([r["new"], r["spike"]]).iloc[0][["signature", "line"]], 140))}</td></tr>'
         for p, t, r in sorted(ranked[MAX_CARDS:], key=lambda f: f[1], reverse=True))
     scan_cards = []
     for p, t, r in ranked[:MAX_CARDS]:
         sigs = list(r["new"].index) + list(r["spike"].index)
         scan_cards.append(f'<div class="inc"><div class="head"><h3>{_esc(p)}</h3>'
-                          f'<span class="badge"><i class="dot" style="background:var(--serious)"></i>▲ Errores nuevos</span></div>'
-                          f'<div class="muted">desde {t:%a %b %d %H:%M} · sin deploy en la hora anterior</div>'
+                          f'<span class="badge"><i class="dot" style="background:var(--serious)"></i>▲ New errors</span></div>'
+                          f'<div class="muted">since {t:%a %b %d %H:%M} · no deploy in the hour before</div>'
                           f'{_evidence(r, errors_short)}{error_chart(errors, p, t, sigs)}</div>')
 
     traffic_cards = []
@@ -497,23 +497,23 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
                              f'<span class="muted">({_esc(a["source"])})</span></h3>'
                              f'<span class="badge"><i class="dot" style="background:{col}"></i>{lab}</span></div>'
                              f'<div>{_esc(describe(a))}</div><div class="muted">{_local(a["start"]):%a %b %d %H:%M}–'
-                             f'{_local(a["end"]):%H:%M} · servidores: {_esc(a["host_list"])}</div>{incident_chart(scored, a)}</div>')
+                             f'{_local(a["end"]):%H:%M} · hosts: {_esc(a["host_list"])}</div>{incident_chart(scored, a)}</div>')
 
     notes = "".join(f"<li>{_esc(n)}</li>" for n in meta.get("notes", []))
-    none = '<p class="muted">Nada que reportar.</p>'
-    doc = f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Monitor de logs – {_esc(meta["env"])} – {_esc(meta["period"])}</title>
+    none = '<p class="muted">Nothing to report.</p>'
+    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Log monitor – {_esc(meta["env"])} – {_esc(meta["period"])}</title>
 <style>{CSS}{MONITOR_CSS}</style></head><body><div class="viz-root">
-<h1>Monitor de logs · {_esc(meta["env"])}</h1>
+<h1>Log monitor · {_esc(meta["env"])}</h1>
 <p class="sub">{_esc(meta["source"])}</p>
 <div class="tiles">{tiles_html}</div>
-<h2>Línea de tiempo</h2>{timeline}
-<h2>Deploys con problemas</h2>{"".join(cards) or none}
-<h2>Errores nuevos fuera de deploys</h2>{"".join(scan_cards) or none}
-{f'<details><summary class="muted">{len(ranked) - MAX_CARDS} más (los de menos ocurrencias)</summary><table><tr><th>Desde</th><th>Proyecto</th><th class="num">Veces</th><th>Error principal</th></tr>{rest}</table></details>' if rest else ''}
-<h2>Tráfico anormal (modelo)</h2>{"".join(traffic_cards) or '<p class="muted">' + _esc(meta.get("traffic_note", "Nada que reportar.")) + '</p>'}
-<h2>Deploys revisados</h2>
-{'<table><tr><th>Hora</th><th>Proyecto</th><th>Build</th><th>Resultado</th><th>Resumen</th></tr>' + "".join(rows) + '</table>' if rows else none}
-{f'<details><summary class="muted">{len(skipped)} deploys sin datos suficientes para revisarlos</summary><table><tr><th>Hora</th><th>Proyecto</th><th>Build</th><th>Motivo</th></tr>{"".join(skipped)}</table></details>' if skipped else ''}
+<h2>Timeline</h2>{timeline}
+<h2>Deploys with problems</h2>{"".join(cards) or none}
+<h2>New errors outside deploys</h2>{"".join(scan_cards) or none}
+{f'<details><summary class="muted">{len(ranked) - MAX_CARDS} more (fewer occurrences)</summary><table><tr><th>Since</th><th>Project</th><th class="num">Hits</th><th>Main error</th></tr>{rest}</table></details>' if rest else ''}
+<h2>Abnormal traffic (model)</h2>{"".join(traffic_cards) or '<p class="muted">' + _esc(meta.get("traffic_note", "Nothing to report.")) + '</p>'}
+<h2>Deploys checked</h2>
+{'<table><tr><th>Time</th><th>Project</th><th>Build</th><th>Result</th><th>Summary</th></tr>' + "".join(rows) + '</table>' if rows else none}
+{f'<details><summary class="muted">{len(skipped)} deploys without enough data to check</summary><table><tr><th>Time</th><th>Project</th><th>Build</th><th>Reason</th></tr>{"".join(skipped)}</table></details>' if skipped else ''}
 {f'<h2>Notas</h2><ul>{notes}</ul>' if notes else ''}
 <div id="tip"></div></div><script>{JS}</script></body></html>"""
     with open(path, "w") as f:

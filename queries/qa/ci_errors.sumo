@@ -1,12 +1,12 @@
 // GENERATED from queries/ci_errors.sumo for qa - do not edit; run: python -m log_anomaly.query --write
 _sourceCategory=qa/*/cilogs "ERROR - "
 | parse regex "^ERROR - \S+ \S+ --> (?<msg>.*)$"
-| parse regex field=msg "\.php(?: on line)? (?<linea>\d+)" nodrop
+| parse regex field=msg "\.php(?: on line)? (?<line>\d+)" nodrop
 | parse field=_sourcecategory "qa/*/*" as project, rest
-| replace(msg, /\d+/, "N") as firma
-| substring(firma, 0, 300) as firma
+| replace(msg, /\d+/, "N") as signature
+| substring(signature, 0, 300) as signature
 | timeslice 15m
-| count as veces, count_distinct(_sourcehost) as hosts by _timeslice, project, firma, linea
+| count as hits, count_distinct(_sourcehost) as hosts by _timeslice, project, signature, line
 | formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
-| fields _timeslice, slice, project, firma, linea, veces, hosts
+| fields _timeslice, slice, project, signature, line, hits, hosts
 | sort by slice asc

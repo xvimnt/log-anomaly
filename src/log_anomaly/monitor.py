@@ -101,7 +101,7 @@ def traffic(paths, model_path, drop_last):
 def _complete(r, window):
     """A result usable by the message/report even if errors were not checked (traffic-only evidence)."""
     for k in ("new", "spike", "gone"):
-        r.setdefault(k, pd.DataFrame(columns=["veces", "hosts", "firma", "linea", "usual"]))
+        r.setdefault(k, pd.DataFrame(columns=["hits", "hosts", "signature", "line", "usual"]))
     r.setdefault("total_after", 0)
     r.setdefault("total_usual", 0.0)
     r.setdefault("window", window)
@@ -119,9 +119,9 @@ def check_deploys(deploys, errors, inc):
             end = max(b for _, b in cov[p] if b >= t) if any(b >= t for _, b in cov[p]) else t
             window = min(dc.AFTER, (end - (t.floor(SLICE) + SLICE)).floor(SLICE))
             r = (dc.check(d, errors, window) if window >= SLICE
-                 else dict(verdict="pending", reason="deploy en curso: menos de 15 min de datos"))
+                 else dict(verdict="pending", reason="deploy in progress: less than 15 min of data"))
         else:
-            r = dict(verdict="skip", reason="sin logs de errores de este proyecto")
+            r = dict(verdict="skip", reason="no error logs for this project")
         if inc is not None and len(inc):
             t0 = pd.Timestamp(t).tz_localize(LOCAL_TZ)
             tr = inc[(inc["project"] == p) & (inc["end"] > t0) & (inc["start"] < t0 + max(window, SLICE))]
@@ -148,11 +148,11 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
     notes = []
     if env in cfg["traffic_envs"] and files["http_counts"]:
         scored, inc, alerts, model = traffic(files["http_counts"], ROOT / cfg["traffic_model"], drop_last=not live)
-        traffic_note = f"modelo entrenado {model.trained_on[0][:10]} → {model.trained_on[1][:10]}"
+        traffic_note = f"model trained {model.trained_on[0][:10]} → {model.trained_on[1][:10]}"
     elif env not in cfg["traffic_envs"]:
-        traffic_note = f"no aplica en {env}: el modelo aprendió el tráfico de producción"
+        traffic_note = f"not used in {env}: the model learned production traffic"
     else:
-        traffic_note = "sin export de http_counts"
+        traffic_note = "no http_counts export"
 
     # period = what the inputs cover
     times = (list(errors.attrs["range"]) if errors is not None else []) + \
@@ -177,21 +177,21 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         alerts = alerts[[not in_deploy(a) for _, a in alerts.iterrows()]]
 
     n_fail = sum(r["verdict"] == "fail" for _, r in checked)
-    print(f"{start:%b %d %H:%M} -> {end:%b %d %H:%M}: {len(checked)} deploys ({n_fail} con problemas), "
-          f"{len(findings)} momentos con errores nuevos fuera de deploys, {len(alerts)} alertas de tráfico")
+    print(f"{start:%b %d %H:%M} -> {end:%b %d %H:%M}: {len(checked)} deploys ({n_fail} with problems), "
+          f"{len(findings)} moments with new errors outside deploys, {len(alerts)} traffic alerts")
     for d, r in checked:
         if r["verdict"] == "fail":
             print("\n" + dc.message(d, r))
     for p, t, r in findings:
-        print("\n" + dc.message({"project": p, "time": t, "builds": "errores fuera de deploy"}, r))
+        print("\n" + dc.message({"project": p, "time": t, "builds": "errors outside a deploy"}, r))
 
     if report_path:
         if not any(r["verdict"] in ("ok", "fail") for _, r in checked) and len(checked):
-            notes.append("Ningún deploy tenía datos de errores suficientes alrededor (24 h antes y 15 min después).")
+            notes.append("No deploy had enough error data around it (24 h before and 15 min after).")
         if errors is None:
-            notes.append("Sin exports de errores (ci_errors / app_errors).")
+            notes.append("No error exports (ci_errors / app_errors).")
         meta = dict(env=env, start=start, end=end, period=f"{start:%b %d %H:%M} – {end:%b %d %H:%M}",
-                    source="Entradas: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
+                    source="Inputs: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
                            + (" …" if sum(map(len, files.values())) > 12 else ""),
                     traffic_note=traffic_note, notes=notes)
         report.build_monitor(report_path, meta=meta, deploys=checked, findings=findings, traffic_alerts=alerts,
@@ -209,7 +209,7 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         for p, t, r in findings:
             key = f"scan|{p}|{t}"
             if key not in sent:
-                cards.append((key, dc.teams_card({"project": p, "time": t, "builds": "errores fuera de deploy"}, r)))
+                cards.append((key, dc.teams_card({"project": p, "time": t, "builds": "errors outside a deploy"}, r)))
         new_alerts = alerts[[f"traffic|{a['series']}|{a['start']}" not in sent for _, a in alerts.iterrows()]] if len(alerts) else alerts
         if len(new_alerts):
             cards.append(([f"traffic|{a['series']}|{a['start']}" for _, a in new_alerts.iterrows()], teams_card(new_alerts)))

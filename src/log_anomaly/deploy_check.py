@@ -6,7 +6,7 @@
 Inputs
   deploys: output of the deploy detection (time, project, apps, builds)
   errors:  exports of queries/ci_errors.sumo (PHP) and queries/app_errors.sumo (Python), 15-min slices:
-           slice, project, firma, linea, veces, hosts
+           slice, project, signature, line, hits, hosts
 
 For every deploy, the hour after it is compared with the history of the same project before it:
   new      a signature (message + code line) never seen in the history, now occurring
@@ -36,6 +36,9 @@ IGNORE = [r"was sent SIGTERM"]
 GONE_MIN = 20                      # usual hourly count for "stopped after the deploy" to be worth saying
 
 
+OLD_COLUMNS = {"firma": "signature", "linea": "line", "veces": "hits"}   # exports made before the queries were translated
+
+
 def export_range(f, first, last, days=None):
     """Time range an export was run for, which the CSV does not record. End = when the file was saved (exports
     use a relative range such as "Last 2 days"), start = end - monitor.export_days. Never shorter than the rows."""
@@ -52,7 +55,8 @@ def load_errors(paths, since=None, until=None):
     the first/last rows alone are too short where errors are rare (dev: the first error can come hours later)."""
     files = [f for p in map(Path, paths) for f in (sorted(p.glob("*_errors*.csv")) if p.is_dir() else [p])]
     print("errors from: " + ", ".join(f.name for f in files))
-    e = pd.concat([pd.read_csv(f, dtype={"linea": str}).assign(file=f.name) for f in files], ignore_index=True)
+    e = pd.concat([pd.read_csv(f, dtype={"line": str, "linea": str}).rename(columns=OLD_COLUMNS).assign(file=f.name)
+                   for f in files], ignore_index=True)
     e["t"] = pd.to_datetime(e["slice"])
     # time covered by each export, per project: files can leave gaps between them (Nov 15-17 and Dec 1-3)
     span = e.groupby("file")["t"].agg(["min", "max"])
@@ -70,10 +74,10 @@ def load_errors(paths, since=None, until=None):
         print(f"  {f.name}: covers {lo:%b %d %H:%M} -> {hi:%b %d %H:%M}")
     e.attrs["coverage"] = {p: [rng[f] for f in g["file"].unique()] for p, g in e.groupby("project")}
     e.attrs["range"] = (min(r[0] for r in rng.values()), max(r[1] for r in rng.values()))
-    e["linea"] = e["linea"].fillna("")
-    e["sig"] = e["firma"] + "|" + e["linea"]
+    e["line"] = e["line"].fillna("")
+    e["sig"] = e["signature"] + "|" + e["line"]
     attrs = dict(e.attrs)
-    e = e[~e["firma"].str.contains("|".join(IGNORE), regex=True)].copy()
+    e = e[~e["signature"].str.contains("|".join(IGNORE), regex=True)].copy()
     e.attrs.update(attrs)
     return e
 
@@ -88,69 +92,69 @@ def check(deploy, errors, after_window=AFTER):
     cov = errors.attrs.get("coverage", {}).get(p) or [(e["t"].min(), e["t"].max() + SLICE)]
     hist_span = sum((max(pd.Timedelta(0), min(b, t.floor(SLICE)) - max(a, t - HISTORY)) for a, b in cov), pd.Timedelta(0))
     if not any(a <= start and start + after_window <= b for a, b in cov):
-        return dict(verdict="skip", reason="los datos no cubren la hora después del deploy")
+        return dict(verdict="skip", reason="the data does not cover the hour after the deploy")
     if hist_span < MIN_HISTORY:
-        return dict(verdict="skip", reason="menos de 24 h de historial antes del deploy")
+        return dict(verdict="skip", reason="less than 24 h of history before the deploy")
 
     hours = hist_span / after_window
-    usual = hist.groupby("sig")["veces"].sum() / hours          # average per window (per hour by default)
+    usual = hist.groupby("sig")["hits"].sum() / hours          # average per window (per hour by default)
     # usual level at this time of day (yesterday's same hour), so daily jobs aren't "spikes"
     same_hour = hist[(hist["t"] >= start - pd.Timedelta("1D")) & (hist["t"] < start - pd.Timedelta("1D") + after_window)]
-    usual = usual.combine(same_hour.groupby("sig")["veces"].sum(), max, fill_value=0)
+    usual = usual.combine(same_hour.groupby("sig")["hits"].sum(), max, fill_value=0)
 
-    now = after.groupby("sig").agg(veces=("veces", "sum"), hosts=("hosts", "max"),
-                                   firma=("firma", "first"), linea=("linea", "first"))
+    now = after.groupby("sig").agg(hits=("hits", "sum"), hosts=("hosts", "max"),
+                                   signature=("signature", "first"), line=("line", "first"))
     now["usual"] = pd.Series(now.index.map(usual), index=now.index, dtype=float).fillna(0)
-    new = now[(now["usual"] < RARE) & (now["veces"] >= NEW_MIN)].sort_values("veces", ascending=False)
+    new = now[(now["usual"] < RARE) & (now["hits"] >= NEW_MIN)].sort_values("hits", ascending=False)
     scale = after_window / AFTER                     # SPIKE_MIN / GONE_MIN are per hour
-    spike = now[(now["usual"] >= RARE) & (now["veces"] >= SPIKE_RATIO * now["usual"])
-                & (now["veces"] - now["usual"] >= SPIKE_MIN * scale)].sort_values("veces", ascending=False)
+    spike = now[(now["usual"] >= RARE) & (now["hits"] >= SPIKE_RATIO * now["usual"])
+                & (now["hits"] - now["usual"] >= SPIKE_MIN * scale)].sort_values("hits", ascending=False)
     gone_sigs = usual[(usual >= GONE_MIN * scale) & ~usual.index.isin(now.index)]
-    gone = hist[hist["sig"].isin(gone_sigs.index)].groupby("sig").agg(firma=("firma", "first"), linea=("linea", "first"))
+    gone = hist[hist["sig"].isin(gone_sigs.index)].groupby("sig").agg(signature=("signature", "first"), line=("line", "first"))
     gone["usual"] = gone_sigs
 
     verdict = "fail" if len(new) or len(spike) else "ok"
     return dict(verdict=verdict, new=new, spike=spike, gone=gone, window=after_window,
-                total_after=int(after["veces"].sum()), total_usual=float(usual.sum()))
+                total_after=int(after["hits"].sum()), total_usual=float(usual.sum()))
 
 
-def short(firma, linea, n=150):
-    s = firma.replace("Severity: ", "")
+def short(signature, line, n=150):
+    s = signature.replace("Severity: ", "")
     # cron results are logged as JSON: show "cron <name>: <message>" instead of the whole object
     m = re.search(r'"MESSAGE":"((?:[^"\\]|\\.)*)"', s)
     if m:
         cron = re.search(r'"CRONNAME":"([^"]*)"', s)
         s = (f"cron {cron.group(1)}: " if cron else "") + m.group(1).replace("\\/", "/").replace("\\n", " ")
     s = s if len(s) <= n else s[:n] + "…"
-    return f"{s} (línea {linea})" if linea else s
+    return f"{s} (line {line})" if line else s
 
 
 def per(r):
     m = int(r["window"] / pd.Timedelta("1min"))
-    return ("la hora siguiente", "/h") if m == 60 else (f"los {m} min siguientes", f"/{m} min")
+    return ("the next hour", "/h") if m == 60 else (f"the next {m} min", f"/{m} min")
 
 
 def message(d, r):
-    what = d["builds"] if str(d["builds"]).startswith(("errores fuera", "revisión")) else f"deploy {d['builds']}"
+    what = d["builds"] if str(d["builds"]).startswith(("errors outside", "manual check")) else f"deploy {d['builds']}"
     head = f"{d['project']} · {what} · {d['time']:%a %b %d %H:%M}"
     if r["verdict"] == "skip":
-        return f"⏭️ {head}\n   sin datos suficientes: {r['reason']}"
+        return f"⏭️ {head}\n   not enough data: {r['reason']}"
     icon = "❌" if r["verdict"] == "fail" else "✅"
     when, unit = per(r)
     lines = [f"{icon} {head}",
-             f"   errores en {when}: {r['total_after']:,} (normal ≈ {r['total_usual']:,.0f}{unit})"]
+             f"   errors in {when}: {r['total_after']:,} (normal ≈ {r['total_usual']:,.0f}{unit})"]
     for _, x in r["new"].head(5).iterrows():
-        seen = " (casi nunca antes)" if x["usual"] > 0 else ""
-        lines.append(f"   NUEVO  x{x['veces']:<5} en {x['hosts']} servidor(es){seen}: {short(x['firma'], x['linea'])}")
+        seen = " (almost never before)" if x["usual"] > 0 else ""
+        lines.append(f"   NEW    x{x['hits']:<5} on {x['hosts']} host(s){seen}: {short(x['signature'], x['line'])}")
     for _, x in r["spike"].head(5).iterrows():
-        u = "casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}"
-        lines.append(f"   SUBIÓ  x{x['veces']:<5} ({u}): {short(x['firma'], x['linea'])}")
+        u = "almost never" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}"
+        lines.append(f"   UP     x{x['hits']:<5} ({u}): {short(x['signature'], x['line'])}")
     for _, x in r.get("traffic", pd.DataFrame()).head(5).iterrows():
-        lines.append(f"   TRÁFICO {x['group']} ({x['source']}): {describe(x)}")
+        lines.append(f"   TRAFFIC {x['group']} ({x['source']}): {describe(x)}")
     for _, x in r["gone"].head(3).iterrows():
-        lines.append(f"   YA NO OCURRE (antes ≈ {x['usual']:.0f}{unit}): {short(x['firma'], x['linea'], 100)}")
+        lines.append(f"   GONE   (before ≈ {x['usual']:.0f}{unit}): {short(x['signature'], x['line'], 100)}")
     if r["verdict"] == "ok" and not len(r["gone"]):
-        lines.append("   sin errores nuevos ni aumentos")
+        lines.append("   no new or increased errors")
     return "\n".join(lines)
 
 
@@ -161,26 +165,26 @@ def teams_card(d, r) -> dict:
     body = [{"type": "TextBlock", "size": "Large", "weight": "Bolder", "wrap": True,
              "text": f"{'✅' if ok else '❌'} {d['project']} · deploy {d['builds']}"},
             {"type": "TextBlock", "isSubtle": True, "spacing": "None", "wrap": True,
-             "text": f"{d['time']:%a %b %d %H:%M} · errores en {when}: {r['total_after']:,} "
+             "text": f"{d['time']:%a %b %d %H:%M} · errors in {when}: {r['total_after']:,} "
                      f"(normal ≈ {r['total_usual']:,.0f}{unit})"}]
 
     def section(title, df, value):
         if len(df):
             body.append({"type": "TextBlock", "weight": "Bolder", "text": title, "separator": True})
-            body.append({"type": "FactSet", "facts": [{"title": value(x), "value": short(x["firma"], x["linea"], 200)}
+            body.append({"type": "FactSet", "facts": [{"title": value(x), "value": short(x["signature"], x["line"], 200)}
                                                       for _, x in df.head(5).iterrows()]})
 
-    section("Errores nuevos", r["new"], lambda x: f"x{x['veces']} · {x['hosts']} servidor(es)")
-    section("Errores que subieron", r["spike"],
-            lambda x: f"x{x['veces']} (" + ("casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}") + ")")
+    section("New errors", r["new"], lambda x: f"x{x['hits']} · {x['hosts']} host(s)")
+    section("Increased errors", r["spike"],
+            lambda x: f"x{x['hits']} (" + ("almost never" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}") + ")")
     traffic = r.get("traffic", pd.DataFrame())
     if len(traffic):
-        body.append({"type": "TextBlock", "weight": "Bolder", "text": "Tráfico anormal", "separator": True})
+        body.append({"type": "TextBlock", "weight": "Bolder", "text": "Abnormal traffic", "separator": True})
         body.append({"type": "FactSet", "facts": [{"title": f"{x['group']} ({x['source']})", "value": describe(x)}
                                                   for _, x in traffic.head(5).iterrows()]})
-    section("Ya no ocurren (probablemente corregidos)", r["gone"], lambda x: f"antes ≈ {x['usual']:.0f}{unit}")
+    section("Gone (probably fixed)", r["gone"], lambda x: f"before ≈ {x['usual']:.0f}{unit}")
     if ok and not len(r["gone"]):
-        body.append({"type": "TextBlock", "text": "Sin errores nuevos ni aumentos.", "wrap": True})
+        body.append({"type": "TextBlock", "text": "No new or increased errors.", "wrap": True})
     card = {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
             "version": "1.4", "body": body,
             "actions": [{"type": "Action.OpenUrl", "title": "Open in Sumo Logic", "url": "https://service.sumologic.com/"}]}
@@ -218,7 +222,7 @@ def find(errors, projects=None, window=SLICE, start=None):
 def scan(errors, projects=None, window=SLICE):
     found = find(errors, projects, window)
     for p, t, r in found:
-        print(message({"project": p, "time": t, "builds": "errores fuera de deploy"}, r) + "\n")
+        print(message({"project": p, "time": t, "builds": "errors outside a deploy"}, r) + "\n")
     print(f"{len(found)} moment(s) with new or increased errors")
 
 
@@ -244,7 +248,7 @@ def main():
     if a.scan:
         return scan(errors, a.project, window)
     if a.at:
-        deploys = pd.DataFrame({"project": a.project, "time": pd.Timestamp(a.at), "builds": "revisión manual"})
+        deploys = pd.DataFrame({"project": a.project, "time": pd.Timestamp(a.at), "builds": "manual check"})
     else:
         deploys = pd.read_csv(a.deploys, parse_dates=["time"])
     deploys = deploys[deploys["project"].isin(errors["project"].unique())]

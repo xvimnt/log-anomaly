@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log monitor</title>
+<style>
+:root{--bg:#181818;--card:#222;--line:#333;--text:#ececec;--muted:#a3a3a3;--accent:#3b82f6;--good:#22a06b;--bad:#e5484d;--warn:#f5a524}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:32px}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:0 0 4px;display:flex;gap:10px;align-items:center}
+.sub,.muted{color:var(--muted)}.sub{margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:16px}
+.step{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:14px;font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:10px}
+.seg button{background:none;border:0;color:var(--text);padding:8px 22px;font:inherit;cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}.seg button.on{background:var(--accent);color:#fff;font-weight:600}
+ol.how{margin:10px 0 14px;padding-left:20px;color:var(--muted)}ol.how b{color:var(--text)}
+.q{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:170px 1fr auto;gap:14px;align-items:start}
+.q .name{font-family:ui-monospace,Menlo,monospace;font-weight:600}
+.q .tags{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
+.tag{font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.tag.req{border-color:var(--warn);color:var(--warn)}.tag.got{border-color:var(--good);color:var(--good)}
+.btns{display:flex;gap:8px}
+button.b{background:#2c2c2c;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+button.b:hover{border-color:#555}button.b.done{border-color:var(--good);color:var(--good)}
+pre{grid-column:1/-1;margin:0;background:#141414;border:1px solid var(--line);border-radius:7px;padding:12px;font-size:12.5px;overflow:auto;max-height:320px;white-space:pre-wrap}
+#drop{border:2px dashed #444;border-radius:10px;padding:34px;text-align:center;cursor:pointer;margin-top:12px;transition:.15s}
+#drop.over{border-color:var(--accent);background:#1d2633}
+#drop b{font-size:17px}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
+td.x{width:30px}td.x button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:18px}
+.err{color:var(--bad)}.ok{color:var(--good)}.warn{color:var(--warn)}
+#gen{background:var(--accent);border:0;color:#fff;font:inherit;font-size:17px;font-weight:600;padding:12px 34px;border-radius:8px;cursor:pointer;margin-top:12px}
+#gen:disabled{background:#3a3a3a;color:#888;cursor:not-allowed}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes s{to{transform:rotate(360deg)}}
+#result{display:none}
+#result iframe{width:100%;height:80vh;border:1px solid var(--line);border-radius:10px;background:#1b1b1b;margin-top:12px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+details summary{cursor:pointer;color:var(--muted);margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Log monitor</h1>
+<p class="sub">Checks Sumo Logic logs for deploys that introduced new or increased errors, and for new errors outside deploys.</p>
+
+<section class="card">
+  <h2><span class="step">1</span> Environment</h2>
+  <div class="seg" id="envs"></div>
+  <div class="muted" id="envnote" style="margin-top:8px"></div>
+</section>
+
+<section class="card">
+  <h2><span class="step">2</span> Run the queries in Sumo Logic</h2>
+  <ol class="how">
+    <li>Click <b>Copy</b> and paste the query in a new Sumo Logic search.</li>
+    <li>Set the time range to <b id="range">Last 2 days</b> and the parse mode to <b>Manual</b>.</li>
+    <li>Open the <b>Aggregates</b> tab and click <b>Export → CSV</b>.</li>
+  </ol>
+  <div id="queries"></div>
+</section>
+
+<section class="card">
+  <h2><span class="step">3</span> Drop the exported CSV files</h2>
+  <div class="muted">Any file name works: each file is recognized by its columns. Add them straight from the Downloads folder.</div>
+  <div id="drop"><b>Drag and drop CSV files here</b><div class="muted">or click to choose them</div></div>
+  <input type="file" id="pick" accept=".csv" multiple hidden>
+  <div id="msgs"></div>
+  <div id="files"></div>
+</section>
+
+<section class="card">
+  <h2><span class="step">4</span> Generate the report</h2>
+  <div class="muted" id="ready">Add at least one errors export (app_errors or ci_errors).</div>
+  <button id="gen" disabled>Generate report</button>
+</section>
+
+<section class="card" id="result">
+  <div class="row"><h2 style="margin:0">Report</h2><span id="summary" class="muted"></span>
+    <a id="open" target="_blank" style="margin-left:auto;color:var(--accent)">Open in a new tab ↗</a></div>
+  <iframe id="frame" title="Report"></iframe>
+  <details><summary>Run log</summary><pre id="log"></pre></details>
+</section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let cfg, env = "prod", files = [], queries = [];
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function init() {
+  cfg = await api("/api/config");
+  $("#range").textContent = `Last ${cfg.export_days} days`;
+  $("#envs").innerHTML = cfg.environments.map(e => `<button data-env="${e}">${e}</button>`).join("");
+  $("#envs").onclick = e => { if (e.target.dataset.env) setEnv(e.target.dataset.env); };
+  await setEnv("prod");
+}
+
+async function setEnv(e) {
+  env = e;
+  document.querySelectorAll("#envs button").forEach(b => b.classList.toggle("on", b.dataset.env === e));
+  $("#envnote").textContent = cfg.traffic_envs.includes(e)
+    ? "Errors, deploys and the traffic model are checked."
+    : `Errors and deploys are checked. The traffic model is not used in ${e} (it learned production traffic).`;
+  queries = await api(`/api/queries?env=${e}`);
+  renderQueries();
+}
+
+function renderQueries() {
+  const got = {};
+  files.forEach(f => got[f.query] = (got[f.query] || 0) + 1);
+  $("#queries").innerHTML = queries
+    .filter(q => q.name !== "http_counts" || cfg.traffic_envs.includes(env))
+    .map(q => `<div class="q">
+      <div><div class="name">${q.name}</div><div class="tags">
+        <span class="tag">${q.group}</span>
+        ${q.required ? '<span class="tag req">errors: at least one</span>' : '<span class="tag">optional</span>'}
+        ${got[q.name] ? `<span class="tag got">✓ ${got[q.name]} file${got[q.name] > 1 ? "s" : ""}</span>` : ""}</div></div>
+      <div class="muted">${esc(q.purpose)}</div>
+      <div class="btns"><button class="b" data-copy="${q.name}">Copy</button><button class="b" data-show="${q.name}">Show</button></div>
+      <pre hidden id="pre-${q.name}">${esc(q.text)}</pre></div>`).join("");
+}
+
+$("#queries").onclick = async e => {
+  const c = e.target.dataset.copy, s = e.target.dataset.show;
+  if (s) { const p = $(`#pre-${s}`); p.hidden = !p.hidden; e.target.textContent = p.hidden ? "Show" : "Hide"; }
+  if (c) {
+    const text = queries.find(q => q.name === c).text;
+    try { await navigator.clipboard.writeText(text); }
+    catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+    e.target.textContent = "Copied ✓"; e.target.classList.add("done");
+    setTimeout(() => { e.target.textContent = "Copy"; e.target.classList.remove("done"); }, 1800);
+  }
+};
+
+// ---- files ----
+const drop = $("#drop");
+drop.onclick = () => $("#pick").click();
+$("#pick").onchange = e => upload([...e.target.files]);
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => upload([...e.dataTransfer.files]));
+
+async function upload(list) {
+  const msgs = [];
+  for (const f of list) {
+    if (!f.name.toLowerCase().endsWith(".csv")) { msgs.push(`<div class="err">${esc(f.name)}: not a CSV file</div>`); continue; }
+    try {
+      files = await api(`/api/upload?session=${cfg.session}&name=${encodeURIComponent(f.name)}&mtime=${f.lastModified}`,
+                        {method: "POST", body: f});
+    } catch (err) { msgs.push(`<div class="err">${esc(err.message)}</div>`); }
+  }
+  $("#msgs").innerHTML = msgs.join("");
+  $("#pick").value = "";
+  renderFiles();
+}
+
+async function removeFile(name) {
+  files = await api(`/api/delete?session=${cfg.session}&file=${encodeURIComponent(name)}`, {method: "POST"});
+  renderFiles();
+}
+
+function renderFiles() {
+  $("#files").innerHTML = files.length ? `<table><tr><th>File</th><th>Recognized as</th><th>Rows</th><th>Projects</th><th>Time range</th><th></th></tr>
+    ${files.map(f => `<tr><td>${esc(f.original)}</td><td><b>${esc(f.query)}</b></td>
+      <td>${(f.rows ?? 0).toLocaleString()}${f.truncated ? ' <span class="warn">⚠ 100k limit: export a shorter range</span>' : ""}</td>
+      <td>${f.projects ?? ""}</td><td>${esc(f.range ?? "")}</td>
+      <td class="x"><button title="Remove" onclick="removeFile('${esc(f.file)}')">×</button></td></tr>`).join("")}</table>` : "";
+  const hasErrors = files.some(f => f.query === "app_errors" || f.query === "ci_errors");
+  $("#gen").disabled = !hasErrors;
+  $("#ready").textContent = hasErrors ? `${files.length} file${files.length > 1 ? "s" : ""} ready for ${env}.`
+                                      : "Add at least one errors export (app_errors or ci_errors).";
+  renderQueries();
+}
+
+// ---- generate ----
+$("#gen").onclick = async () => {
+  const b = $("#gen");
+  b.disabled = true; b.innerHTML = '<span class="spin"></span>Generating…';
+  try {
+    const r = await api(`/api/generate?session=${cfg.session}&env=${env}`, {method: "POST"});
+    $("#result").style.display = "block";
+    $("#log").textContent = r.log;
+    if (r.ok) {
+      $("#summary").textContent = r.summary;
+      $("#frame").src = r.report + "?t=" + Date.now();
+      $("#open").href = r.report;
+      $("#frame").hidden = false; $("#open").hidden = false;
+    } else {
+      $("#summary").innerHTML = '<span class="err">The report could not be generated. See the run log below.</span>';
+      $("#frame").hidden = true; $("#open").hidden = true;
+      document.querySelector("#result details").open = true;
+    }
+    $("#result").scrollIntoView({behavior: "smooth"});
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    b.disabled = false; b.textContent = "Generate report";
+  }
+};
+
+init();
+</script>
+</body>
+</html>

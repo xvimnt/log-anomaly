@@ -65,6 +65,7 @@ src/log_anomaly/deploys.py        detect deploys from the logs (build ids, new h
 src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, increased, gone)
 src/log_anomaly/monitor.py        every-15-min run: deploys + errors + traffic model -> HTML report and Teams
 src/log_anomaly/query.py          print/generate queries per environment
+frontend/server.py, static/        web page: copy queries, drop exports, generate the report
 src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports (demo, score, monitor)
 data/sample/                      October sample used by the demo
 data/experiment/                  exports for experiments (e.g. fault injection)
@@ -143,6 +144,18 @@ Scores any Aggregates-tab export of the queries in `queries/` with a model train
 
 Always writes `reports/score_alerts.csv`.
 
+### Web page (easiest)
+
+```bash
+.venv/bin/python frontend/server.py        # open http://localhost:8765
+```
+1. Pick the environment (prod, qa, dev).
+2. Copy each query into Sumo Logic ("Last 2 days", Manual parse mode), Aggregates tab → Export CSV.
+3. Drag and drop the CSVs (any file name: each is recognized by its columns).
+4. Click **Generate report**: the report opens on the page (also saved as `reports/ui_<env>_<session>.html`).
+
+Runs locally with the standard library only. Uploads are kept in `data/ui/` and removed after 2 days.
+
 ### 4. Monitor (the every-15-min run)
 
 One command does everything: detects deploys, checks the hour after each one, finds new errors outside deploys,
@@ -152,9 +165,10 @@ Manual mode (exports from the Sumo UI, see the table in step 5 below; add `http_
 ```bash
 .venv/bin/python -m log_anomaly.monitor --env prod --data data/experiment --report
 # -> reports/monitor_prod.html
-.venv/bin/python -m log_anomaly.monitor --env dev --data data/dev \
-    --since "2026-12-07 07:49" --until "2026-12-09 07:49" --report
+.venv/bin/python -m log_anomaly.monitor --env dev --data data/dev --report
 ```
+Run the queries in Sumo for **"Last 2 days"** (`monitor.export_days`). The range each export covers is taken from
+when the file was saved (copy files with `cp -p` / `mv` so that time is kept); `--since` / `--until` override it.
 Live mode (needs the Sumo Access Key; to schedule every 15 min with cron / EventBridge):
 ```bash
 .venv/bin/python -m log_anomaly.monitor --env prod --fetch --report --send-teams
@@ -169,10 +183,10 @@ the list of checked deploys (those without enough data are collapsed at the end)
 
 | Verdict | Meaning |
 |---|---|
-| ✖ Problemas | new or increased errors after the deploy, or abnormal traffic in that hour |
+| ✖ Problems | new or increased errors after the deploy, or abnormal traffic in that hour |
 | ✔ OK | nothing new |
-| ⏳ Pendiente | deploy less than 1 hour ago: judged on the minutes so far, checked again in the next run |
-| – Sin datos | less than 24 h of history before it, or no data after it |
+| ◷ In progress | deploy less than 1 hour ago: judged on the minutes so far, checked again in the next run |
+| – No data | less than 24 h of history before it, or no data after it |
 
 Limits: `--fetch` is not tested against the real API yet. Errors outside deploys are noisy with less than 7 days of
 history. The traffic model was trained on prod (October sample) and is only used in prod.
@@ -217,11 +231,10 @@ compared with the previous 7 days of the same project. Errors that already exist
 
    Find **when** new errors started, without a deploy (default window 15 min):
    ```bash
-   .venv/bin/python -m log_anomaly.deploy_check --scan --errors data/experiment/dev_app_errors.csv \
-       --since "2026-12-07 07:49" --until "2026-12-09 07:49"
+   .venv/bin/python -m log_anomaly.deploy_check --scan --errors data/dev
    ```
-   `--since` / `--until` = the range the exports were run for. Give them when errors are rare (dev): otherwise the
-   range is guessed from the first/last rows and looks too short to have history.
+   The range each export covers is taken from when the file was saved (see *Monitor*); `--since` / `--until`
+   override it.
    Tested in dev (Dec 9): an error introduced by hand in mmint (`Error creating site`, 7 times) was found at 07:45.
    In prod the scan is still noisy (~25 moments/day on 2-day exports); it needs 7+ days of history.
 
@@ -231,9 +244,9 @@ compared with the previous 7 days of the same project. Errors that already exist
 | Result | Meaning |
 |---|---|
 | ✅ | no new errors and no increases in the hour after the deploy |
-| ❌ `NUEVO` | a signature not seen (or seen less than once every 5 windows) in the previous 7 days, ≥ 5 times |
-| ❌ `SUBIÓ` | a known signature ≥ 4× its usual hourly count and +30 |
-| `YA NO OCURRE` | a frequent error that stopped after the deploy (likely fixed) |
+| ❌ `NEW` | a signature not seen (or seen less than once every 5 windows) in the previous 7 days, ≥ 5 times |
+| ❌ `UP` | a known signature ≥ 4× its usual hourly count and +30 |
+| `GONE` | a frequent error that stopped after the deploy (likely fixed) |
 | ⏭️ | less than 24 h of error history before the deploy, or the export ends too soon after it |
 
 Deploy detection was checked against Bitbucket merges (Nov 10 – Dec 8): alertmessage-api 11 of 11 deploys and
