@@ -30,6 +30,7 @@ queries:
 # reports new errors outside deploys, and scores traffic with the trained model.
 monitor:
   every_minutes: 15
+  export_days: 2            # manual exports: run the queries in Sumo for "Last 2 days" (end = when the file is saved)
   history_days: 8           # errors are compared with the previous 7 days; keep one more
   # _sourceCategory prefix per environment ({{env}} in the queries). Check the real prefixes in Sumo with
   # `_sourceCategory=*mmint* | count by _sourceCategory` and fix them here if they differ.

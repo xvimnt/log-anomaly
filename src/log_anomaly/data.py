@@ -6,6 +6,7 @@ Every input row (5-min slice x host) becomes one row per metric:
 ('AppDev-SEEMYPortal-Build82-3' -> 'AppDev-SEEMYPortal').
 """
 import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -44,7 +45,13 @@ def node_number(host: str) -> int:
 
 
 def _read(path):
-    d = pd.read_csv(path).rename(columns=RENAME)
+    """One or more Sumo UI exports (CSV) of a query in queries/ (per host). Several files (e.g. one per week for
+    training) are merged and rows repeated by overlapping exports are dropped."""
+    paths = [Path(p) for p in (path if isinstance(path, (list, tuple)) else [path])]
+    d = pd.concat([pd.read_csv(p) for p in paths], ignore_index=True).rename(columns=RENAME).drop_duplicates()
+    if "_sourcehost" not in d:
+        raise SystemExit(f"{paths[0]}: no _sourcehost column. Export the query from queries/ "
+                         "(python -m log_anomaly.query http_counts --env dev); the model compares each host with its own range.")
     d["t"] = pd.to_datetime(d["_timeslice"], format="%m/%d/%Y %H:%M:%S.%f %z", utc=True)
     d["host"] = d["_sourcehost"]
     d["group"] = d["host"].map(app_group)

@@ -53,10 +53,9 @@ Edit only `queries/*.sumo`, then run `--write`. The source-category prefix of ea
 config/settings.yaml              Sumo endpoint, training queries, monitor settings (every 15 min, environments, queries)
 queries/*.sumo                    extraction queries ({{env}} placeholder, prod by default)
 queries/qa/, queries/dev/         generated copies for qa and dev (do not edit)
-queries/manual/*.sumo             same without host, sized for manual weekly exports
 src/log_anomaly/sumo.py           Search Job API client
 src/log_anomaly/extract.py        incremental download -> data/raw/<query>/<day>.parquet
-src/log_anomaly/import_manual.py  manual UI exports -> data/raw/
+src/log_anomaly/train.py          train the traffic model on exports of the queries (one model per environment)
 src/log_anomaly/data.py           long format, app grouping, calendar features
 src/log_anomaly/model.py          quantile model + anomaly rules
 src/log_anomaly/incidents.py      incidents, alert grouping, Teams Adaptive Card
@@ -110,17 +109,21 @@ cp .env.example .env        # fill in SUMO_ACCESS_ID, SUMO_ACCESS_KEY, TEAMS_WEB
 | `--force` | download again even if the day exists |
 | `--dry-run` | list the jobs without calling Sumo |
 
-### 2. Import manual exports (until the API key arrives)
+### 2. Train a model for an environment (manual exports until the API key arrives)
 
 ```bash
-.venv/bin/python -m log_anomaly.import_manual
+.venv/bin/python -m log_anomaly.query http_counts --env dev     # paste in Sumo, Aggregates tab, Export CSV
+.venv/bin/python -m log_anomaly.train --env dev                 # reads data/train/dev/ -> models/dev/model.joblib
 ```
-Reads the CSVs in `data/manual/<query>/`, rejects files that hit the 100k export limit, converts to UTC,
-reports missing time ranges and writes `data/raw/<query>/<day>.parquet`. See *Manual export* below.
+Save the exports in `data/train/<env>/` named after the query: `http_counts*.csv` (and optionally
+`http_latency*.csv`, `ci_levels*.csv`). Export in parts that stay under 100k rows (one week or a few days each);
+overlaps between files are dropped. Needs 7+ days, ideally 3–4 weeks. One model per environment, because dev, qa
+and prod traffic is very different. `models/demo/model.joblib` is the prod model trained by the demo.
 
 ### 3. Score an export and get a report
 
-Scores any Aggregates-tab export of the per-host queries (`queries/*.sumo`) with a trained model.
+Scores any Aggregates-tab export of the queries in `queries/` with a model trained on the same environment
+(`--model models/dev/model.joblib` for dev; the default is the prod demo model).
 
 ```bash
 .venv/bin/python -m log_anomaly.score --http-counts data/experiment/my_export.csv                 # print alerts
@@ -261,25 +264,8 @@ measure detection, and saves the model to `models/demo/model.joblib` (used by `s
 
 ```bash
 .venv/bin/python tests/test_sumo.py              # Sumo API client against mocked responses
-.venv/bin/python tests/test_import_manual.py     # manual-export importer (overlap, DST change, gaps, truncated file)
 .venv/bin/python tests/test_deploy_check.py      # deploy detection (3 signals) and before/after error comparison
 ```
-
-## Manual export (until the API key arrives)
-
-The Sumo UI caps exports at 100,000 rows, so the full queries (per host) don't fit.
-`queries/manual/` has the same queries **without `_sourcehost`**, sized so **one week** fits:
-
-| Query | Rows/week | Folder |
-|---|---|---|
-| `manual/http_counts_project.sumo` | ~38k | `data/manual/http_counts_project/` |
-| `manual/http_latency_project.sumo` | ~26k | `data/manual/http_latency_project/` |
-| `manual/ci_levels_project.sumo` | ~62k | `data/manual/ci_levels_project/` |
-
-1. Run each query for one week (Aggregates tab -> Export CSV). Overlapping weeks are fine.
-2. Save the CSV in its folder (any file name).
-3. `.venv/bin/python -m log_anomaly.import_manual` -> rejects truncated files, converts to UTC,
-   reports missing time ranges, writes `data/raw/<query>/<day>.parquet`.
 
 ## Demo results
 

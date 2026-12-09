@@ -7,7 +7,9 @@
   5. HTML report, and Teams messages for what is new since the last run
 
 From files (manual UI exports of the queries; names as in config/settings.yaml monitor.queries):
-  python -m log_anomaly.monitor --data data/experiment --env prod --since "2026-12-01 00:00" --until "2026-12-09 07:00"
+  python -m log_anomaly.monitor --data data/experiment --env prod --report
+  (the range each export covers is taken from when the file was saved and monitor.export_days; --since/--until
+  override it)
 
 Live, every 15 minutes (needs SUMO_ACCESS_ID / SUMO_ACCESS_KEY; downloads what is missing into data/live/<env>/,
 keeps history_days of history, and only sends to Teams what was not sent before):
@@ -153,7 +155,7 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         traffic_note = "sin export de http_counts"
 
     # period = what the inputs cover
-    times = ([errors["t"].min(), errors["t"].max() + SLICE] if errors is not None else []) + \
+    times = (list(errors.attrs["range"]) if errors is not None else []) + \
             ([report._local(scored["t"].min()), report._local(scored["t"].max())] if scored is not None and len(scored) else [])
     start = pd.Timestamp(since) if since else min(times) if times else None
     end = pd.Timestamp(until) if until else max(times) if times else None

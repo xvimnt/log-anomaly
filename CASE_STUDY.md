@@ -220,7 +220,7 @@ If these match known incidents, that's the strongest validation we can get today
 | Path | What |
 |---|---|
 | `queries/*.sumo` | Production extraction queries (one per log type, per host, 5 min) |
-| `queries/manual/` | Same queries without host, sized for manual weekly exports |
+| `queries/manual/` | Same queries without host, for manual weekly exports (removed Dec 9: one general query per log type, `log_anomaly.train` trains on its exports) |
 | `src/log_anomaly/extract.py`, `sumo.py` | Incremental download through the Search Job API |
 | `src/log_anomaly/data.py` | Long format, app grouping, calendar features |
 | `src/log_anomaly/model.py` | Quantile model and anomaly rules |

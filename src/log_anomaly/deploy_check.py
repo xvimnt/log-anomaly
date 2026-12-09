@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from log_anomaly.extract import load_env
+from log_anomaly.extract import load_env, load_settings
 from log_anomaly.incidents import describe, send_to_teams
 
 SLICE = pd.Timedelta("15min")
@@ -36,27 +36,45 @@ IGNORE = [r"was sent SIGTERM"]
 GONE_MIN = 20                      # usual hourly count for "stopped after the deploy" to be worth saying
 
 
+def export_range(f, first, last, days=None):
+    """Time range an export was run for, which the CSV does not record. End = when the file was saved (exports
+    use a relative range such as "Last 2 days"), start = end - monitor.export_days. Never shorter than the rows."""
+    days = days if days is not None else load_settings()["monitor"].get("export_days", 2)
+    # slices are in the Sumo account's time zone (-0500, New York), not necessarily this machine's
+    end = pd.Timestamp(Path(f).stat().st_mtime, unit="s", tz="UTC").tz_convert("America/New_York").tz_localize(None).floor(SLICE)
+    end = max(end, last + SLICE)
+    return min(end - pd.Timedelta(days=days), first), end
+
+
 def load_errors(paths, since=None, until=None):
     """Files, or folders: a folder means every *_errors*.csv in it (ci_errors.csv, app_errors_1.csv, ...).
-    since/until: the time range the exports were run for. Without them the range is guessed from the first and
-    last rows, which is too short where errors are rare (dev: the first error can come hours after the start)."""
+    since/until: the time range the exports were run for. By default each file's range comes from export_range();
+    the first/last rows alone are too short where errors are rare (dev: the first error can come hours later)."""
     files = [f for p in map(Path, paths) for f in (sorted(p.glob("*_errors*.csv")) if p.is_dir() else [p])]
     print("errors from: " + ", ".join(f.name for f in files))
     e = pd.concat([pd.read_csv(f, dtype={"linea": str}).assign(file=f.name) for f in files], ignore_index=True)
     e["t"] = pd.to_datetime(e["slice"])
     # time covered by each export, per project: files can leave gaps between them (Nov 15-17 and Dec 1-3)
     span = e.groupby("file")["t"].agg(["min", "max"])
-    if since:
-        span["min"] = span["min"].clip(upper=pd.Timestamp(since))
-    if until:
-        span["max"] = span["max"].clip(lower=pd.Timestamp(until) - SLICE)
-    e.attrs["coverage"] = {p: [(span.loc[f, "min"], span.loc[f, "max"] + SLICE) for f in g["file"].unique()]
-                           for p, g in e.groupby("project")}
+    rng = {}
+    for f in files:
+        if f.name not in span.index:
+            continue
+        lo, hi = span.loc[f.name, "min"], span.loc[f.name, "max"]
+        if since or until:
+            lo = min(lo, pd.Timestamp(since)) if since else lo
+            hi = max(hi + SLICE, pd.Timestamp(until)) if until else hi + SLICE
+        else:
+            lo, hi = export_range(f, lo, hi)
+        rng[f.name] = (lo, hi)
+        print(f"  {f.name}: covers {lo:%b %d %H:%M} -> {hi:%b %d %H:%M}")
+    e.attrs["coverage"] = {p: [rng[f] for f in g["file"].unique()] for p, g in e.groupby("project")}
+    e.attrs["range"] = (min(r[0] for r in rng.values()), max(r[1] for r in rng.values()))
     e["linea"] = e["linea"].fillna("")
     e["sig"] = e["firma"] + "|" + e["linea"]
-    cov = e.attrs["coverage"]
+    attrs = dict(e.attrs)
     e = e[~e["firma"].str.contains("|".join(IGNORE), regex=True)].copy()
-    e.attrs["coverage"] = cov
+    e.attrs.update(attrs)
     return e
 
 
@@ -212,8 +230,8 @@ def main():
                     help="no deploy needed: check every 15-min slice and report when new or increased errors appear")
     ap.add_argument("--project", action="append", help="with --at (required) or --scan: project(s) to check")
     ap.add_argument("--window", type=int, help="minutes after the deploy to judge (default 60; 15 with --scan)")
-    ap.add_argument("--since", help='start of the time range the exports were run for, e.g. "2026-12-07 08:00"')
-    ap.add_argument("--until", help="end of that range (default: last row)")
+    ap.add_argument("--since", help='start of the range the exports were run for (default: file save time - monitor.export_days)')
+    ap.add_argument("--until", help="end of that range (default: when the file was saved)")
     ap.add_argument("--errors", required=True, nargs="+", help="error exports, or a folder with *_errors*.csv")
     ap.add_argument("--send-teams", action="store_true", help="post failed deploys to TEAMS_WEBHOOK_URL (.env)")
     ap.add_argument("--teams-all", action="store_true", help="with --send-teams: also post the OK deploys")

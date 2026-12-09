@@ -3,7 +3,9 @@
   python -m log_anomaly.score --http-counts data/experiment/prueba1.csv
   python -m log_anomaly.score --http-counts a.csv --http-latency b.csv --ci-levels c.csv --model models/demo/model.joblib
 
-Inputs are Aggregates-tab exports of the per-host queries in queries/ (any time range).
+Inputs are Aggregates-tab exports of the queries in queries/ (any time range; render them for an environment
+with `python -m log_anomaly.query http_counts --env dev`). Use a model trained on the same environment
+(models/demo = prod; others with `python -m log_anomaly.train`).
 Prints every flagged incident and the alerts that would go to Teams; writes reports/score_alerts.csv.
 """
 import argparse
