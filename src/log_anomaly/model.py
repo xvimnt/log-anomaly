@@ -104,7 +104,11 @@ class AnomalyModel:
             g["score"] = np.where(g["direction"] == "down", down, np.maximum(up, 0))
             g["is_anomaly"] = flag_up | flag_down | (sustained & (exc_up | exc_down))
             out.append(g)
-        return pd.concat(out) if out else df.iloc[0:0]
+        if out:
+            return pd.concat(out)
+        # nothing scoreable (e.g. only series unseen in training): keep the output schema
+        return df.iloc[0:0].assign(expected_lo=0.0, expected=0.0, expected_hi=0.0,
+                                   direction="", score=0.0, is_anomaly=False)
 
     @staticmethod
     def _sustained(g, exc):

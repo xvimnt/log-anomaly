@@ -31,3 +31,18 @@ queries:
   source_volume:
     file: queries/source_volume.sumo
     keys: [_timeslice, project, _sourcecategory, _sourcehost]
+
+# Post-deploy check: run every 15 minutes over the last 15 minutes (see src/log_anomaly/deploy_check.py).
+# Not part of the daily training download.
+deploy_check:
+  every_minutes: 15
+  queries:
+    deploy_builds:
+      file: queries/deploy_builds.sumo
+      keys: [project, _sourcehost, build, first_seen, last_seen]
+    ci_errors:
+      file: queries/ci_errors.sumo
+      keys: [_timeslice, slice, project, firma, linea]
+    app_errors:
+      file: queries/app_errors.sumo
+      keys: [_timeslice, slice, project, firma, linea]

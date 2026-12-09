@@ -1,0 +1,30 @@
+// ERROR/CRITICAL lines in Python app logs (integration-py, rabbitmq, mmint = integration-mm-fa) grouped by signature every 15 min.
+// Same columns as ci_errors.sumo so the deploy check reads both the same way.
+// Formats (from the code):
+//   rabbitmq   2026-12-08 10:15:00.123-0500 ERROR name:file.py:123: pid: 456 message
+//   py worker  2026-12-08 10:15:00 -0500 ERROR name:file.py:123: message
+//   py app     2026-12-08 10:15:00,123:app.name:ERROR:{"content": ...}  + traceback (File "...", line N)
+//   mmint      [2026-12-08 10:15:00,123] ERROR api.dispatch <request_id>: message  + traceback (logger.exception)
+// Signature = logger + file + message with numbers/hex ids replaced by N; the line number is kept apart.
+// Columns: _timeslice, slice, project, firma, linea, veces, hosts
+(_sourceCategory=prod/integration-py/* OR _sourceCategory=prod/rabbitmq/* OR _sourceCategory=prod/mmint/*) ("ERROR" OR "CRITICAL")
+| parse regex "^\S+ \S+(?: [+-]\d{4})? (?<level>ERROR|CRITICAL) (?<logger>[^\s:]+):(?<archivo>[^\s:]+):(?<linea>\d+): (?:pid: \d+ )?(?<msg>[^\r\n]*)" nodrop
+| parse regex "^\d{4}-\d\d-\d\d [\d:,.]+:(?<logger2>[^:\r\n]+):(?<level2>ERROR|CRITICAL):(?<msg2>[^\r\n]*)" nodrop
+| parse regex "^\[[^\]]+\] (?<level3>ERROR|CRITICAL) (?<logger3>\S+) \S*: (?<msg3>[^\r\n]*)" nodrop
+| parse regex "(?s).*File \"(?<tbfile>[^\"]+)\", line (?<tbline>\d+)" nodrop
+| if(isBlank(level), if(isBlank(level2), level3, level2), level) as level
+| where level = "ERROR" or level = "CRITICAL"
+| if(isBlank(msg), if(isBlank(msg2), msg3, msg2), msg) as msg
+| if(isBlank(logger), if(isBlank(logger2), logger3, logger2), logger) as logger
+| if(isBlank(archivo), tbfile, archivo) as archivo
+| if(isBlank(linea), tbline, linea) as linea
+| parse field=_sourcecategory "prod/*/*" as project, rest
+| concat(logger, " ", archivo, ": ", msg) as firma
+| replace(firma, /[0-9a-fA-F]{8,}/, "N") as firma
+| replace(firma, /\d+/, "N") as firma
+| substring(firma, 0, 300) as firma
+| timeslice 15m
+| count as veces, count_distinct(_sourcehost) as hosts by _timeslice, project, firma, linea
+| formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
+| fields _timeslice, slice, project, firma, linea, veces, hosts
+| sort by slice asc
