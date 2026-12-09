@@ -1,0 +1,12 @@
+// GENERATED from queries/http_counts.sumo for dev - do not edit; run: python -m log_anomaly.query --write
+(_sourceCategory=dev/*/apachelogs or _sourceCategory=dev/*/nginxlogs)
+| where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
+| parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) "
+| where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
+| parse field=_sourcecategory "dev/*/*" as project, rest
+| if(rest matches "*nginxlogs", "nginx", "apache") as source
+| num(status) as status
+| if(status >= 500, 1, 0) as e5
+| if(status >= 400 and status < 500, 1, 0) as e4
+| timeslice 5m
+| count as requests, sum(e4) as err_4xx, sum(e5) as err_5xx by _timeslice, project, source, _sourcehost

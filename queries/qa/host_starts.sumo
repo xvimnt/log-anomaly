@@ -1,0 +1,13 @@
+// GENERATED from queries/host_starts.sumo for qa - do not edit; run: python -m log_anomaly.query --write
+_sourceCategory=qa/* _sourceHost=*Build*
+  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
+  !_sourceCategory=*hostmetrics !_sourceCategory=qa/aws/* !_sourceCategory=qa/crowdstrike/*
+| parse field=_sourcecategory "qa/*/*" as project, rest
+| timeslice 15m
+| count as lines by _timeslice, project, _sourcehost
+| where lines >= 20
+| min(_timeslice) as first_ms, max(_timeslice) as last_ms, count as active_slices by project, _sourcehost
+| formatDate(toLong(first_ms), "yyyy-MM-dd HH:mm", "America/New_York") as first_active
+| formatDate(toLong(last_ms), "yyyy-MM-dd HH:mm", "America/New_York") as last_active
+| fields project, _sourcehost, first_active, last_active, active_slices
+| sort by project asc, first_active asc

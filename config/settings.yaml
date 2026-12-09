@@ -25,30 +25,25 @@ queries:
   ci_levels:
     file: queries/ci_levels.sumo
     keys: [_timeslice, project, _sourcehost, level]
-  app_loglevel:
-    file: queries/app_loglevel.sumo
-    keys: [_timeslice, project, _sourcecategory, _sourcehost, level]
-  source_volume:
-    file: queries/source_volume.sumo
-    keys: [_timeslice, project, _sourcecategory, _sourcehost]
 
-# Post-deploy check: run every 15 minutes over the last 15 minutes (see src/log_anomaly/deploy_check.py).
-# Not part of the daily training download.
-deploy_check:
+# Monitor: runs every 15 minutes (python -m log_anomaly.monitor). Detects deploys, checks errors before/after each one,
+# reports new errors outside deploys, and scores traffic with the trained model.
+monitor:
   every_minutes: 15
+  history_days: 8           # errors are compared with the previous 7 days; keep one more
+  # _sourceCategory prefix per environment ({{env}} in the queries). Check the real prefixes in Sumo with
+  # `_sourceCategory=*mmint* | count by _sourceCategory` and fix them here if they differ.
+  environments:
+    prod: prod
+    qa: qa
+    dev: dev
+  traffic_model: models/demo/model.joblib
+  traffic_envs: [prod]      # the traffic model learned prod volumes; qa/dev traffic is too low to compare
+  # file name pattern of each query's output (live downloads and manual exports in --data use the same names)
   queries:
-    deploy_builds:
-      file: queries/deploy_builds.sumo
-      keys: [project, _sourcehost, build, first_seen, last_seen]
-    host_starts:
-      file: queries/host_starts.sumo
-      keys: [project, _sourcehost, first_active, last_active]
-    app_restarts:
-      file: queries/app_restarts.sumo
-      keys: [slice, project, _sourcehost]
-    ci_errors:
-      file: queries/ci_errors.sumo
-      keys: [_timeslice, slice, project, firma, linea]
-    app_errors:
-      file: queries/app_errors.sumo
-      keys: [_timeslice, slice, project, firma, linea]
+    deploy_builds: {file: queries/deploy_builds.sumo, pattern: "deploy_builds*.csv"}
+    host_starts:   {file: queries/host_starts.sumo,   pattern: "host_starts*.csv"}
+    app_restarts:  {file: queries/app_restarts.sumo,  pattern: "app_restarts*.csv"}
+    ci_errors:     {file: queries/ci_errors.sumo,     pattern: "ci_errors*.csv"}
+    app_errors:    {file: queries/app_errors.sumo,    pattern: "app_errors*.csv"}
+    http_counts:   {file: queries/http_counts.sumo,   pattern: "http_counts*.csv"}

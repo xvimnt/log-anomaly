@@ -24,8 +24,11 @@ REPLACE_BEFORE, REPLACE_AFTER = pd.Timedelta("2h"), pd.Timedelta("30min")  # new
 SAME_DEPLOY = pd.Timedelta("90min")      # signals of the same release (per app, per signal) arrive within this
 RESTART_WINDOW = pd.Timedelta("10min")   # short: a deploy and its revert 15 min later are two events
 RESTART_SHARE = 0.75               # (almost) all hosts of the project restart together ...
-RESTART_PER_HOST = 4               # ... and most of their workers: a deploy restarts every worker (~9 per mmint host);
-                                   # a worker recycled on its own (out of memory, daily 07:00) is 1-2 starts
+RESTART_WORKERS = 0.5              # ... and at least half of their workers on average: a deploy restarts every worker
+                                   # (~9 per mmint prod host); a worker recycled on its own (out of memory, daily 07:00)
+                                   # is 1-2 starts. Workers per host = the most starts one host logged in a 5-min slice,
+                                   # so it also works in dev with fewer workers.
+RESTART_MIN = 2                    # never less than this per host
 
 
 def app_of(host: pd.Series) -> pd.Series:
@@ -81,12 +84,14 @@ def from_restarts(restarts: pd.DataFrame) -> pd.DataFrame:
     r["t"] = pd.to_datetime(r["slice"])
     t0 = r["t"].min()
     n_hosts = r.groupby("project")["_sourcehost"].nunique()
+    workers = r.groupby(["project", "_sourcehost", "t"])["starts"].sum().groupby("project").max()
     out = []
     for p, g in r.sort_values("t").groupby("project"):
         wave = (g["t"].diff() > RESTART_WINDOW).cumsum()   # restarts close together = one wave
         for _, w in g.groupby(wave):
             hosts = w["_sourcehost"].nunique()
-            if (hosts >= max(1, RESTART_SHARE * n_hosts[p]) and w["starts"].sum() >= RESTART_PER_HOST * hosts
+            per_host = max(RESTART_MIN, RESTART_WORKERS * workers[p])
+            if (hosts >= max(1, RESTART_SHARE * n_hosts[p]) and w["starts"].sum() >= per_host * hosts
                     and w["t"].min() > t0 + BASELINE):
                 out.append(dict(project=p, app=", ".join(sorted(set(app_of(w["_sourcehost"])))),
                                 build=f"restart ({hosts}/{n_hosts[p]} hosts, {w['starts'].sum()} workers)",

@@ -1,0 +1,14 @@
+// GENERATED from queries/http_latency.sumo for qa - do not edit; run: python -m log_anomaly.query --write
+(_sourceCategory=qa/*/apachelogs or _sourceCategory=qa/*/nginxlogs)
+| where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
+| parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) \S+(?<rest>.*)$"
+| where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
+| parse regex field=rest "(?<time_us>\d+)\s*$" nodrop
+| parse regex field=rest "\" (?<time_s>\d+\.\d{3})" nodrop
+| where !isBlank(time_us) or !isBlank(time_s)
+| if(isBlank(time_s), num(time_us) / 1000, num(time_s) * 1000) as ms
+| parse field=_sourcecategory "qa/*/*" as project, rest
+| if(rest matches "*nginxlogs", "nginx", "apache") as source
+| timeslice 5m
+| count as timed_requests, pct(ms, 50) as p50_ms, pct(ms, 95) as p95_ms, pct(ms, 99) as p99_ms, max(ms) as max_ms
+  by _timeslice, project, source, _sourcehost

@@ -30,10 +30,10 @@ def load_settings():
     return yaml.safe_load((ROOT / "config" / "settings.yaml").read_text())
 
 
-def load_query(path):
-    """Strip comment lines (//) before sending the query to Sumo."""
+def load_query(path, env="prod"):
+    """Strip comment lines (//) and fill in the environment ({{env}} -> prod / dev) before sending to Sumo."""
     lines = (ROOT / path).read_text().splitlines()
-    return "\n".join(l for l in lines if not l.lstrip().startswith("//")).strip()
+    return "\n".join(l for l in lines if not l.lstrip().startswith("//")).strip().replace("{{env}}", env)
 
 
 def load_env():

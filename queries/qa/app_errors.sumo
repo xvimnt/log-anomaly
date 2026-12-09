@@ -1,0 +1,29 @@
+// GENERATED from queries/app_errors.sumo for qa - do not edit; run: python -m log_anomaly.query --write
+_sourceCategory=qa/* ("ERROR" OR "CRITICAL" OR "FATAL")
+  !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs !_sourceCategory=*iislogs
+  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
+  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
+  !_sourceCategory=*hostmetrics !_sourceCategory=qa/aws/* !_sourceCategory=qa/crowdstrike/*
+| parse regex "(?<lvl>\bERROR\b|\bCRITICAL\b|\bFATAL\b)[\]:]*\s*(?<msg>[^\r\n]*)" nodrop
+| if(isBlank(_loglevel), lvl, toUpperCase(_loglevel)) as level
+| where level = "ERROR" or level = "CRITICAL" or level = "FATAL"
+| replace(msg, /\\n.*/, "") as msg
+| where !isBlank(msg)
+| parse regex field=msg "^(?:[\w.\-]+:)?(?<archivo>[\w./\-]+\.py):(?<linea>\d+):\s*(?:pid: \d+ )?(?<rest_msg>.*)" nodrop
+| if(isBlank(rest_msg), msg, rest_msg) as msg
+| parse regex "(?s).*File \\?\"(?<tbfile>[^\"\\]+)\\?\", line (?<tbline>\d+)" nodrop
+| if(isBlank(archivo), tbfile, archivo) as archivo
+| if(isBlank(linea), tbline, linea) as linea
+| parse regex field=_sourcename "(?<logfile>[^/\\]+)$" nodrop
+| parse field=_sourcecategory "qa/*/*" as project, rest
+| concat(logfile, " ", archivo, ": ", msg) as firma
+| replace(firma, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as firma
+| replace(firma, /[0-9a-fA-F]{8,}/, "N") as firma
+| replace(firma, /\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}\b/, "N") as firma
+| replace(firma, /\d+/, "N") as firma
+| substring(firma, 0, 300) as firma
+| timeslice 15m
+| count as veces, count_distinct(_sourcehost) as hosts by _timeslice, project, firma, linea
+| formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
+| fields _timeslice, slice, project, firma, linea, veces, hosts
+| sort by slice asc

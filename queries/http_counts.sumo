@@ -1,11 +1,12 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query http_counts --env qa
 // HTTP requests and errors per project/host every 5 min (Apache + Nginx, all projects).
 // Intentionally skips latency so projects that do not log response time are not dropped.
 // Columns: _timeslice, project, source, _sourcehost, requests, err_4xx, err_5xx
-(_sourceCategory=prod/*/apachelogs or _sourceCategory=prod/*/nginxlogs)
+(_sourceCategory={{env}}/*/apachelogs or _sourceCategory={{env}}/*/nginxlogs)
 | where !(_raw matches "*Health*Check*") and !(_raw matches "*Datadog Agent*") and !(_raw matches "*KEMP 1.0*")
 | parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>\d{3}) "
 | where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
-| parse field=_sourcecategory "prod/*/*" as project, rest
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | if(rest matches "*nginxlogs", "nginx", "apache") as source
 | num(status) as status
 | if(status >= 500, 1, 0) as e5

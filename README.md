@@ -24,13 +24,11 @@ Sumo Logic ──(Search Job API)──> 5-min aggregated data ──> model ─
 | `http_counts.sumo` | requests, 4xx, 5xx per project/host | all projects with Apache or Nginx (~19) |
 | `http_latency.sumo` | p50/p95/p99/max latency in ms | those that log response time |
 | `ci_levels.sumo` | lines per level (ERROR/WARNING/NOTICE) | PHP/CodeIgniter apps (~9) |
-| `app_loglevel.sumo` | lines per `_loglevel` | rabbitmq, integration-py, mmint, stella-cai, notify, ... |
-| `source_volume.sumo` | lines per source/host | all (detects services that stop logging) |
 
 All queries use `timeslice 5m` and exclude health checks (ELB, Route53, KEMP, Datadog).
 Before the first download, **run each query in the Sumo UI for 1 hour** and check the Aggregates tab.
 
-**Post-deploy check queries** (run every 15 min in production; see *Commands → Post-deploy check*):
+**Monitor queries** (run every 15 min; see *Commands → Monitor*). `http_counts.sumo` is also used, for the traffic model:
 
 | File | Output | Projects |
 |---|---|---|
@@ -40,11 +38,21 @@ Before the first download, **run each query in the Sumo UI for 1 hour** and chec
 | `ci_errors.sumo` | ERROR lines by signature (message + PHP line), 15-min slices | PHP/CodeIgniter apps |
 | `app_errors.sumo` | ERROR/CRITICAL/FATAL lines by signature (log file + code file + message + line), 15-min slices | every other app log: integration-py, rabbitmq, mmint, apps-py, data-api, phi-service, stella-cai, notify, ... (new projects automatically) |
 
+**Environments.** `queries/*.sumo` are the source of truth and use `{{env}}` (default `prod`).
+`queries/qa/` and `queries/dev/` are generated copies, ready to paste in the Sumo UI:
+```bash
+.venv/bin/python -m log_anomaly.query --write                  # regenerate queries/qa/ and queries/dev/
+.venv/bin/python -m log_anomaly.query app_errors --env qa      # print one query (--list shows all)
+```
+Edit only `queries/*.sumo`, then run `--write`. The source-category prefix of each environment is set in
+`config/settings.yaml` (`monitor.environments`); check that the qa/dev prefixes match Sumo before using them.
+
 ## Structure
 
 ```
-config/settings.yaml              Sumo endpoint, 6-month window, query list
-queries/*.sumo                    production extraction queries (per host, 5 min)
+config/settings.yaml              Sumo endpoint, training queries, monitor settings (every 15 min, environments, queries)
+queries/*.sumo                    extraction queries ({{env}} placeholder, prod by default)
+queries/qa/, queries/dev/         generated copies for qa and dev (do not edit)
 queries/manual/*.sumo             same without host, sized for manual weekly exports
 src/log_anomaly/sumo.py           Search Job API client
 src/log_anomaly/extract.py        incremental download -> data/raw/<query>/<day>.parquet
@@ -56,11 +64,12 @@ src/log_anomaly/evaluate.py       simulated failures, detection rate
 src/log_anomaly/score.py          score any export with a trained model (+ HTML report)
 src/log_anomaly/deploys.py        detect deploys from the logs (build ids, new host groups, app restarts)
 src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, increased, gone)
-src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports
+src/log_anomaly/monitor.py        every-15-min run: deploys + errors + traffic model -> HTML report and Teams
+src/log_anomaly/query.py          print/generate queries per environment
+src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports (demo, score, monitor)
 data/sample/                      October sample used by the demo
 data/experiment/                  exports for experiments (e.g. fault injection)
 models/, reports/                 trained models and generated reports (not in git)
-exploration/                      first prototypes (one day of data)
 tests/                            offline tests
 CASE_STUDY.md                     what we did and why we chose this model
 ```
@@ -131,7 +140,41 @@ Scores any Aggregates-tab export of the per-host queries (`queries/*.sumo`) with
 
 Always writes `reports/score_alerts.csv`.
 
-### 4. Post-deploy check (manual exports until the API key arrives)
+### 4. Monitor (the every-15-min run)
+
+One command does everything: detects deploys, checks the hour after each one, finds new errors outside deploys,
+runs the traffic model (prod only), writes an HTML report and posts to Teams.
+
+Manual mode (exports from the Sumo UI, see the table in step 5 below; add `http_counts*.csv` for traffic):
+```bash
+.venv/bin/python -m log_anomaly.monitor --env prod --data data/experiment --report
+# -> reports/monitor_prod.html
+.venv/bin/python -m log_anomaly.monitor --env dev --data data/dev \
+    --since "2026-12-07 07:49" --until "2026-12-09 07:49" --report
+```
+Live mode (needs the Sumo Access Key; to schedule every 15 min with cron / EventBridge):
+```bash
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --report --send-teams
+```
+`--fetch` downloads only what is new for each query into `data/live/<env>/` (keeps `monitor.history_days` = 8 days)
+and only scans the last hour, so each run is quick. `--send-teams` posts each problem once (remembered in
+`data/live/<env>/sent.json`).
+
+The report shows: summary tiles, a timeline per project (deploys, new errors, traffic alerts), every deploy with
+problems (new/increased errors with a 15-min chart), new errors outside deploys, traffic alerts from the model, and
+the list of checked deploys (those without enough data are collapsed at the end).
+
+| Verdict | Meaning |
+|---|---|
+| ✖ Problemas | new or increased errors after the deploy, or abnormal traffic in that hour |
+| ✔ OK | nothing new |
+| ⏳ Pendiente | deploy less than 1 hour ago: judged on the minutes so far, checked again in the next run |
+| – Sin datos | less than 24 h of history before it, or no data after it |
+
+Limits: `--fetch` is not tested against the real API yet. Errors outside deploys are noisy with less than 7 days of
+history. The traffic model was trained on prod (October sample) and is only used in prod.
+
+### 5. Post-deploy check, step by step (manual exports)
 
 Replaces the manual review the team does in Sumo after every deploy: for each deploy, the hour after it is
 compared with the previous 7 days of the same project. Errors that already existed at the same level are ignored.
@@ -147,6 +190,8 @@ compared with the previous 7 days of the same project. Errors that already exist
    | `queries/app_errors.sumo` | same | `app_errors.csv` (or `app_errors_1.csv`, ...) |
 
    Use **Manual** parse mode in Sumo (not Auto Parse); the queries do their own parsing and run faster.
+   These queries use `{{env}}` for the environment. Print one ready to paste with
+   `.venv/bin/python -m log_anomaly.query app_errors --env prod` (or `--env dev`; `--list` shows all).
 
 2. Detect the deploys:
    ```bash
@@ -161,13 +206,29 @@ compared with the previous 7 days of the same project. Errors that already exist
        --errors data/experiment          # reads every *_errors*.csv there (PHP and Python together)
    # -> one message per deploy + reports/deploy_check.csv + reports/deploy_check_teams.json (Teams cards)
    ```
+   Check any moment instead of the detected deploys (manual test, error outside a deploy):
+   ```bash
+   .venv/bin/python -m log_anomaly.deploy_check --at "2026-12-09 07:40" --project mmint --window 15 --errors data/experiment
+   ```
+   `--window N` judges the N minutes after the deploy instead of 60 (the export must cover them).
+
+   Find **when** new errors started, without a deploy (default window 15 min):
+   ```bash
+   .venv/bin/python -m log_anomaly.deploy_check --scan --errors data/experiment/dev_app_errors.csv \
+       --since "2026-12-07 07:49" --until "2026-12-09 07:49"
+   ```
+   `--since` / `--until` = the range the exports were run for. Give them when errors are rare (dev): otherwise the
+   range is guessed from the first/last rows and looks too short to have history.
+   Tested in dev (Dec 9): an error introduced by hand in mmint (`Error creating site`, 7 times) was found at 07:45.
+   In prod the scan is still noisy (~25 moments/day on 2-day exports); it needs 7+ days of history.
+
    Add `--send-teams` to post the failed deploys to `TEAMS_WEBHOOK_URL` (from `.env`), and `--teams-all` to also
    post the OK ones.
 
 | Result | Meaning |
 |---|---|
 | ✅ | no new errors and no increases in the hour after the deploy |
-| ❌ `NUEVO` | a signature never seen in the previous 7 days, ≥ 5 times |
+| ❌ `NUEVO` | a signature not seen (or seen less than once every 5 windows) in the previous 7 days, ≥ 5 times |
 | ❌ `SUBIÓ` | a known signature ≥ 4× its usual hourly count and +30 |
 | `YA NO OCURRE` | a frequent error that stopped after the deploy (likely fixed) |
 | ⏭️ | less than 24 h of error history before the deploy, or the export ends too soon after it |
@@ -186,7 +247,7 @@ Limitations: a project's deploys are only detected if one of the three signals a
 errors (mmint) need the HTTP 5xx/latency signal too: the reverted mmint deploy of Nov 16 left no error lines. A restart without a code change (`app_restarts`) is also reported as
 a deploy; checking errors after it is still useful.
 
-### 5. Demo (train + measure + report)
+### 6. Demo (train + measure + report)
 
 ```bash
 .venv/bin/python -m log_anomaly.demo                    # -> reports/demo.html, reports/teams_card.json, reports/alerts.csv
@@ -196,19 +257,12 @@ a deploy; checking errors after it is still useful.
 Trains on the October sample in `data/sample/`, scores the last week, plants 200 simulated failures to
 measure detection, and saves the model to `models/demo/model.joblib` (used by `score`).
 
-### 6. Tests
+### 7. Tests
 
 ```bash
 .venv/bin/python tests/test_sumo.py              # Sumo API client against mocked responses
 .venv/bin/python tests/test_import_manual.py     # manual-export importer (overlap, DST change, gaps, truncated file)
 .venv/bin/python tests/test_deploy_check.py      # deploy detection (3 signals) and before/after error comparison
-```
-
-### Exploration scripts (first prototypes, one day of data)
-
-```bash
-.venv/bin/python -I exploration/prototype.py <mmint_http_aggregates.csv> [output_dir]
-.venv/bin/python -I exploration/detect.py --apache apache.csv --nginx nginx.csv --nginx nginx_no_time.csv --ci ci.csv [--out output_all]
 ```
 
 ## Manual export (until the API key arrives)
@@ -226,8 +280,6 @@ The Sumo UI caps exports at 100,000 rows, so the full queries (per host) don't f
 2. Save the CSV in its folder (any file name).
 3. `.venv/bin/python -m log_anomaly.import_manual` -> rejects truncated files, converts to UTC,
    reports missing time ranges, writes `data/raw/<query>/<day>.parquet`.
-
-`app_loglevel` and `source_volume` are too big even per week (~290k rows) and need the API.
 
 ## Demo results
 
@@ -262,7 +314,9 @@ Code: `data.py` (long format + calendar features), `model.py` (quantile model + 
 | Post-deploy check: deploy detection + before/after error comparison | ✅ prototype on manual exports (PHP); Python query pending real test |
 | Post-deploy check: deploys of blue/green apps (alertmessage-api) and mmint | ✅ validated against Bitbucket merges |
 | Post-deploy check: Teams card per deploy | ✅ (`--send-teams`) |
-| Post-deploy check every 15 min + Teams message per deploy | ⏳ (needs the Sumo Access Key) |
+| Monitor (`monitor.py`): deploys + errors + traffic model, HTML report, Teams | ✅ on manual exports (prod and dev) |
+| Queries for qa and dev | ✅ generated; prefixes to confirm in Sumo |
+| Monitor every 15 min with `--fetch` | ⏳ (needs the Sumo Access Key) |
 
 ## Model (plan)
 
@@ -270,12 +324,12 @@ Code: `data.py` (long format + calendar features), `model.py` (quantile model + 
    (requests, 4xx/5xx rate, ERROR rate, p95 latency). Features: hour of day, day of week, recent values.
    Predicts the normal range (p01-p99); outside the range = anomaly.
 2. **Per-project Isolation Forest**: unusual combinations of metrics even when each looks normal on its own.
-3. **Fallback rules** (from `exploration/detect.py`): silent host, 5xx spikes, daily health.
+3. **Fallback rules**: silent host, 5xx spikes, daily health (first prototype in git history).
 4. **Later**: using Teams feedback, a supervised model that learns which alerts are worth sending.
 
 ## Production (plan, AWS)
 
-- **Scoring**: Lambda or ECS task every 5 min (EventBridge). Queries Sumo for the last 30 min, scores, and alerts.
+- **Monitor**: ECS task every 15 min (EventBridge) running `monitor --fetch --send-teams` per environment.
 - **Training**: monthly ECS task (EventBridge). Downloads the new month, trains, and saves models to S3.
 - **Data and models**: S3. **Credentials**: Secrets Manager.
 - **Teams**: Workflows webhook ("Post to a channel when a webhook request is received").

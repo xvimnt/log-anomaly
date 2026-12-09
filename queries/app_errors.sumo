@@ -1,3 +1,4 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query app_errors --env qa
 // ERROR/CRITICAL/FATAL lines in every application log that is not apache/nginx/CodeIgniter (those are in
 // http_* and ci_errors.sumo): integration-py, rabbitmq, mmint (integration-mm-fa), apps-py, data-api,
 // phi-service, stella-cai, notify, ... New projects are picked up automatically.
@@ -9,11 +10,11 @@
 // characters mixing letters and digits, like Salesforce ids 0RM5tzD3eYAE); line number kept apart.
 // Production: runs every 15 min (deploy check). Manually: run over a few days and export the Aggregates tab.
 // Columns: _timeslice, slice, project, firma, linea, veces, hosts
-_sourceCategory=prod/* ("ERROR" OR "CRITICAL" OR "FATAL")
+_sourceCategory={{env}}/* ("ERROR" OR "CRITICAL" OR "FATAL")
   !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs !_sourceCategory=*iislogs
   !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
   !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
-  !_sourceCategory=*hostmetrics !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
+  !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
 | parse regex "(?<lvl>\bERROR\b|\bCRITICAL\b|\bFATAL\b)[\]:]*\s*(?<msg>[^\r\n]*)" nodrop
 | if(isBlank(_loglevel), lvl, toUpperCase(_loglevel)) as level
 | where level = "ERROR" or level = "CRITICAL" or level = "FATAL"
@@ -25,7 +26,7 @@ _sourceCategory=prod/* ("ERROR" OR "CRITICAL" OR "FATAL")
 | if(isBlank(archivo), tbfile, archivo) as archivo
 | if(isBlank(linea), tbline, linea) as linea
 | parse regex field=_sourcename "(?<logfile>[^/\\]+)$" nodrop
-| parse field=_sourcecategory "prod/*/*" as project, rest
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | concat(logfile, " ", archivo, ": ", msg) as firma
 | replace(firma, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as firma
 | replace(firma, /[0-9a-fA-F]{8,}/, "N") as firma

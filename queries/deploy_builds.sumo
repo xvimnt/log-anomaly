@@ -1,3 +1,4 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query deploy_builds --env qa
 // Deploys seen in the logs: every build/release id that appears per project and host, with when it was
 // first and last seen. A new build id on a host = a deploy reached that host.
 // Build ids come from (whichever is found first):
@@ -5,15 +6,15 @@
 //   - the log file path:    _sourcename containing /builds/<id>/
 //   - the host name:        AppDev-SEEMYPortal-Build82-3  -> Build82
 // Production: runs every 15 min (deploy check). Manually: run over 7-30 days and export the Aggregates tab. Columns: project, _sourcehost, build, lines, first_seen, last_seen
-_sourceCategory=prod/* ("/builds/" OR _sourceHost=*Build* OR _sourceName=*builds*)
+_sourceCategory={{env}}/* ("/builds/" OR _sourceHost=*Build* OR _sourceName=*builds*)
   !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
-  !_sourceCategory=*hostmetrics !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
+  !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
 | parse regex "/builds/(?<b_raw>[A-Za-z_-]*\d+)/" nodrop
 | parse regex field=_sourcename "/builds/(?<b_src>[A-Za-z_-]*\d+)/" nodrop
 | parse regex field=_sourcehost "(?i)-(?<b_host>Build\d+)" nodrop
 | if(!isBlank(b_raw), b_raw, if(!isBlank(b_src), b_src, b_host)) as build
 | where !isBlank(build)
-| parse field=_sourcecategory "prod/*/*" as project, rest
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | count as lines, min(_messagetime) as first_ms, max(_messagetime) as last_ms by project, _sourcehost, build
 | formatDate(toLong(first_ms), "yyyy-MM-dd HH:mm", "America/New_York") as first_seen
 | formatDate(toLong(last_ms), "yyyy-MM-dd HH:mm", "America/New_York") as last_seen

@@ -22,12 +22,13 @@ from pathlib import Path
 import pandas as pd
 
 from log_anomaly.extract import load_env
-from log_anomaly.incidents import send_to_teams
+from log_anomaly.incidents import describe, send_to_teams
 
 SLICE = pd.Timedelta("15min")
 AFTER = pd.Timedelta("60min")      # window judged after the deploy
 HISTORY = pd.Timedelta("7D")       # what counts as "seen before"
 MIN_HISTORY = pd.Timedelta("24h")  # less than this and "new" is unreliable (daily crons look new)
+RARE = 0.2                         # seen less than once every 5 windows before: treated like a new error
 NEW_MIN = 5                        # a new signature must occur this many times to fail the deploy
 SPIKE_RATIO, SPIKE_MIN = 4.0, 30   # known signature: >= 4x its usual hourly count and +30 occurrences
 # messages every deploy produces by itself (not caused by the new code): gunicorn stopping the old workers
@@ -35,14 +36,20 @@ IGNORE = [r"was sent SIGTERM"]
 GONE_MIN = 20                      # usual hourly count for "stopped after the deploy" to be worth saying
 
 
-def load_errors(paths):
-    """Files, or folders: a folder means every *_errors*.csv in it (ci_errors.csv, app_errors_1.csv, ...)."""
+def load_errors(paths, since=None, until=None):
+    """Files, or folders: a folder means every *_errors*.csv in it (ci_errors.csv, app_errors_1.csv, ...).
+    since/until: the time range the exports were run for. Without them the range is guessed from the first and
+    last rows, which is too short where errors are rare (dev: the first error can come hours after the start)."""
     files = [f for p in map(Path, paths) for f in (sorted(p.glob("*_errors*.csv")) if p.is_dir() else [p])]
     print("errors from: " + ", ".join(f.name for f in files))
     e = pd.concat([pd.read_csv(f, dtype={"linea": str}).assign(file=f.name) for f in files], ignore_index=True)
     e["t"] = pd.to_datetime(e["slice"])
     # time covered by each export, per project: files can leave gaps between them (Nov 15-17 and Dec 1-3)
     span = e.groupby("file")["t"].agg(["min", "max"])
+    if since:
+        span["min"] = span["min"].clip(upper=pd.Timestamp(since))
+    if until:
+        span["max"] = span["max"].clip(lower=pd.Timestamp(until) - SLICE)
     e.attrs["coverage"] = {p: [(span.loc[f, "min"], span.loc[f, "max"] + SLICE) for f in g["file"].unique()]
                            for p, g in e.groupby("project")}
     e["linea"] = e["linea"].fillna("")
@@ -53,38 +60,39 @@ def load_errors(paths):
     return e
 
 
-def check(deploy, errors):
+def check(deploy, errors, after_window=AFTER):
     p, t = deploy["project"], deploy["time"]
     e = errors[errors["project"] == p]
     start = t.floor(SLICE) + SLICE                  # first slice fully after the deploy
     hist = e[(e["t"] >= t - HISTORY) & (e["t"] < t.floor(SLICE))]
-    after = e[(e["t"] >= start) & (e["t"] < start + AFTER)]
+    after = e[(e["t"] >= start) & (e["t"] < start + after_window)]
     # only time actually covered by the exports counts (each project/query can have its own ranges and gaps)
     cov = errors.attrs.get("coverage", {}).get(p) or [(e["t"].min(), e["t"].max() + SLICE)]
     hist_span = sum((max(pd.Timedelta(0), min(b, t.floor(SLICE)) - max(a, t - HISTORY)) for a, b in cov), pd.Timedelta(0))
-    if not any(a <= start and start + AFTER <= b for a, b in cov):
+    if not any(a <= start and start + after_window <= b for a, b in cov):
         return dict(verdict="skip", reason="los datos no cubren la hora después del deploy")
     if hist_span < MIN_HISTORY:
         return dict(verdict="skip", reason="menos de 24 h de historial antes del deploy")
 
-    hours = hist_span / pd.Timedelta("1h")
-    usual = hist.groupby("sig")["veces"].sum() / hours          # average per hour
+    hours = hist_span / after_window
+    usual = hist.groupby("sig")["veces"].sum() / hours          # average per window (per hour by default)
     # usual level at this time of day (yesterday's same hour), so daily jobs aren't "spikes"
-    same_hour = hist[(hist["t"] >= start - pd.Timedelta("1D")) & (hist["t"] < start - pd.Timedelta("1D") + AFTER)]
+    same_hour = hist[(hist["t"] >= start - pd.Timedelta("1D")) & (hist["t"] < start - pd.Timedelta("1D") + after_window)]
     usual = usual.combine(same_hour.groupby("sig")["veces"].sum(), max, fill_value=0)
 
     now = after.groupby("sig").agg(veces=("veces", "sum"), hosts=("hosts", "max"),
                                    firma=("firma", "first"), linea=("linea", "first"))
     now["usual"] = pd.Series(now.index.map(usual), index=now.index, dtype=float).fillna(0)
-    new = now[(now["usual"] == 0) & (now["veces"] >= NEW_MIN)].sort_values("veces", ascending=False)
-    spike = now[(now["usual"] > 0) & (now["veces"] >= SPIKE_RATIO * now["usual"])
-                & (now["veces"] - now["usual"] >= SPIKE_MIN)].sort_values("veces", ascending=False)
-    gone_sigs = usual[(usual >= GONE_MIN) & ~usual.index.isin(now.index)]
+    new = now[(now["usual"] < RARE) & (now["veces"] >= NEW_MIN)].sort_values("veces", ascending=False)
+    scale = after_window / AFTER                     # SPIKE_MIN / GONE_MIN are per hour
+    spike = now[(now["usual"] >= RARE) & (now["veces"] >= SPIKE_RATIO * now["usual"])
+                & (now["veces"] - now["usual"] >= SPIKE_MIN * scale)].sort_values("veces", ascending=False)
+    gone_sigs = usual[(usual >= GONE_MIN * scale) & ~usual.index.isin(now.index)]
     gone = hist[hist["sig"].isin(gone_sigs.index)].groupby("sig").agg(firma=("firma", "first"), linea=("linea", "first"))
     gone["usual"] = gone_sigs
 
     verdict = "fail" if len(new) or len(spike) else "ok"
-    return dict(verdict=verdict, new=new, spike=spike, gone=gone,
+    return dict(verdict=verdict, new=new, spike=spike, gone=gone, window=after_window,
                 total_after=int(after["veces"].sum()), total_usual=float(usual.sum()))
 
 
@@ -99,20 +107,30 @@ def short(firma, linea, n=150):
     return f"{s} (línea {linea})" if linea else s
 
 
+def per(r):
+    m = int(r["window"] / pd.Timedelta("1min"))
+    return ("la hora siguiente", "/h") if m == 60 else (f"los {m} min siguientes", f"/{m} min")
+
+
 def message(d, r):
-    head = f"{d['project']} · deploy {d['builds']} · {d['time']:%a %b %d %H:%M}"
+    what = d["builds"] if str(d["builds"]).startswith(("errores fuera", "revisión")) else f"deploy {d['builds']}"
+    head = f"{d['project']} · {what} · {d['time']:%a %b %d %H:%M}"
     if r["verdict"] == "skip":
         return f"⏭️ {head}\n   sin datos suficientes: {r['reason']}"
     icon = "❌" if r["verdict"] == "fail" else "✅"
+    when, unit = per(r)
     lines = [f"{icon} {head}",
-             f"   errores en la hora siguiente: {r['total_after']:,} (normal ≈ {r['total_usual']:,.0f}/h)"]
+             f"   errores en {when}: {r['total_after']:,} (normal ≈ {r['total_usual']:,.0f}{unit})"]
     for _, x in r["new"].head(5).iterrows():
-        lines.append(f"   NUEVO  x{x['veces']:<5} en {x['hosts']} servidor(es): {short(x['firma'], x['linea'])}")
+        seen = " (casi nunca antes)" if x["usual"] > 0 else ""
+        lines.append(f"   NUEVO  x{x['veces']:<5} en {x['hosts']} servidor(es){seen}: {short(x['firma'], x['linea'])}")
     for _, x in r["spike"].head(5).iterrows():
-        u = "casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}/h"
+        u = "casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}"
         lines.append(f"   SUBIÓ  x{x['veces']:<5} ({u}): {short(x['firma'], x['linea'])}")
+    for _, x in r.get("traffic", pd.DataFrame()).head(5).iterrows():
+        lines.append(f"   TRÁFICO {x['group']} ({x['source']}): {describe(x)}")
     for _, x in r["gone"].head(3).iterrows():
-        lines.append(f"   YA NO OCURRE (antes ≈ {x['usual']:.0f}/h): {short(x['firma'], x['linea'], 100)}")
+        lines.append(f"   YA NO OCURRE (antes ≈ {x['usual']:.0f}{unit}): {short(x['firma'], x['linea'], 100)}")
     if r["verdict"] == "ok" and not len(r["gone"]):
         lines.append("   sin errores nuevos ni aumentos")
     return "\n".join(lines)
@@ -121,11 +139,12 @@ def message(d, r):
 def teams_card(d, r) -> dict:
     """Adaptive Card for one deploy (Teams Workflows webhook), with the same evidence as message()."""
     ok = r["verdict"] == "ok"
+    when, unit = per(r)
     body = [{"type": "TextBlock", "size": "Large", "weight": "Bolder", "wrap": True,
              "text": f"{'✅' if ok else '❌'} {d['project']} · deploy {d['builds']}"},
             {"type": "TextBlock", "isSubtle": True, "spacing": "None", "wrap": True,
-             "text": f"{d['time']:%a %b %d %H:%M} · errores en la hora siguiente: {r['total_after']:,} "
-                     f"(normal ≈ {r['total_usual']:,.0f}/h)"}]
+             "text": f"{d['time']:%a %b %d %H:%M} · errores en {when}: {r['total_after']:,} "
+                     f"(normal ≈ {r['total_usual']:,.0f}{unit})"}]
 
     def section(title, df, value):
         if len(df):
@@ -135,8 +154,13 @@ def teams_card(d, r) -> dict:
 
     section("Errores nuevos", r["new"], lambda x: f"x{x['veces']} · {x['hosts']} servidor(es)")
     section("Errores que subieron", r["spike"],
-            lambda x: f"x{x['veces']} (" + ("casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}/h") + ")")
-    section("Ya no ocurren (probablemente corregidos)", r["gone"], lambda x: f"antes ≈ {x['usual']:.0f}/h")
+            lambda x: f"x{x['veces']} (" + ("casi nunca" if x["usual"] < 0.5 else f"normal ≈ {x['usual']:.0f}{unit}") + ")")
+    traffic = r.get("traffic", pd.DataFrame())
+    if len(traffic):
+        body.append({"type": "TextBlock", "weight": "Bolder", "text": "Tráfico anormal", "separator": True})
+        body.append({"type": "FactSet", "facts": [{"title": f"{x['group']} ({x['source']})", "value": describe(x)}
+                                                  for _, x in traffic.head(5).iterrows()]})
+    section("Ya no ocurren (probablemente corregidos)", r["gone"], lambda x: f"antes ≈ {x['usual']:.0f}{unit}")
     if ok and not len(r["gone"]):
         body.append({"type": "TextBlock", "text": "Sin errores nuevos ni aumentos.", "wrap": True})
     card = {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
@@ -145,21 +169,71 @@ def teams_card(d, r) -> dict:
     return {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
 
 
+SCAN_COOLDOWN = pd.Timedelta("2h")   # the same error is reported once, not in every following window
+
+
+def find(errors, projects=None, window=SLICE, start=None):
+    """Check every 15-min slice that has errors as if a deploy had just happened; return the first time an error
+    is new (or rare before) or jumps: [(project, time, result)]. For errors outside deploys, and to find when
+    something started."""
+    out = []
+    for p, e in errors.groupby("project"):
+        if projects and p not in projects:
+            continue
+        last = {}                                     # signature -> last time reported
+        for t in sorted(e["t"].unique()):
+            if start is not None and t < start:       # live runs only look at the newest slices
+                continue
+            r = check({"project": p, "time": t - pd.Timedelta("1min")}, errors, window)
+            if r["verdict"] != "fail":
+                continue
+            fresh = lambda df: df.loc[[not (s in last and t - last[s] < SCAN_COOLDOWN) for s in df.index]]
+            r["new"], r["spike"], r["gone"] = fresh(r["new"]), fresh(r["spike"]), r["gone"].iloc[0:0]
+            if not (len(r["new"]) or len(r["spike"])):
+                continue
+            for s in list(r["new"].index) + list(r["spike"].index):
+                last[s] = t
+            out.append((p, t, r))
+    return out
+
+
+def scan(errors, projects=None, window=SLICE):
+    found = find(errors, projects, window)
+    for p, t, r in found:
+        print(message({"project": p, "time": t, "builds": "errores fuera de deploy"}, r) + "\n")
+    print(f"{len(found)} moment(s) with new or increased errors")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--deploys", required=True)
+    ap.add_argument("--deploys", help="output of log_anomaly.deploys")
+    ap.add_argument("--at", help='check this moment instead of detected deploys, e.g. "2026-12-09 07:40" (needs --project)')
+    ap.add_argument("--scan", action="store_true",
+                    help="no deploy needed: check every 15-min slice and report when new or increased errors appear")
+    ap.add_argument("--project", action="append", help="with --at (required) or --scan: project(s) to check")
+    ap.add_argument("--window", type=int, help="minutes after the deploy to judge (default 60; 15 with --scan)")
+    ap.add_argument("--since", help='start of the time range the exports were run for, e.g. "2026-12-07 08:00"')
+    ap.add_argument("--until", help="end of that range (default: last row)")
     ap.add_argument("--errors", required=True, nargs="+", help="error exports, or a folder with *_errors*.csv")
     ap.add_argument("--send-teams", action="store_true", help="post failed deploys to TEAMS_WEBHOOK_URL (.env)")
     ap.add_argument("--teams-all", action="store_true", help="with --send-teams: also post the OK deploys")
     a = ap.parse_args()
+    if sum(map(bool, (a.deploys, a.at, a.scan))) != 1 or (a.at and not a.project):
+        ap.error("give one of --deploys, --at (with --project) or --scan")
+    window = pd.Timedelta(minutes=a.window or (15 if a.scan else 60))
 
-    errors = load_errors(a.errors)
-    deploys = pd.read_csv(a.deploys, parse_dates=["time"])
+    errors = load_errors(a.errors, a.since, a.until)
+    if a.scan:
+        return scan(errors, a.project, window)
+    if a.at:
+        deploys = pd.DataFrame({"project": a.project, "time": pd.Timestamp(a.at), "builds": "revisión manual"})
+    else:
+        deploys = pd.read_csv(a.deploys, parse_dates=["time"])
     deploys = deploys[deploys["project"].isin(errors["project"].unique())]
     rng = errors.groupby("project")["t"].agg(["min", "max"])
     if len(deploys):
         cov = errors.attrs["coverage"]   # only deploys inside the exported time ranges (not in gaps between files)
-        deploys = deploys[[any(a <= t <= b for a, b in cov[p]) for p, t in zip(deploys["project"], deploys["time"])]]
+        deploys = deploys[[any(lo <= t <= hi for lo, hi in cov[p]) for p, t in zip(deploys["project"], deploys["time"])]]
     for p, r in rng.iterrows():
         print(f"  {p:22s} errors {r['min']:%b %d %H:%M} -> {r['max']:%b %d %H:%M}")
     print(f"{len(deploys)} deploys within those ranges\n")
@@ -168,7 +242,7 @@ def main():
     out.mkdir(exist_ok=True)
     cards, rows = [], []
     for _, d in deploys.sort_values("time").iterrows():
-        r = check(d, errors)
+        r = check(d, errors, window)
         print(message(d, r) + "\n")
         if r["verdict"] == "fail" or (r["verdict"] == "ok" and a.teams_all):
             cards.append(teams_card(d, r))

@@ -1,11 +1,12 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query ci_errors --env qa
 // ERROR lines in PHP/CodeIgniter logs grouped by signature, every 15 min, to compare before/after each deploy.
 // Signature = message with numbers replaced by N (ids, dates, build numbers), plus the PHP line number kept apart.
 // Production: runs every 15 min (deploy check). Manually: run over a few days and export the Aggregates tab.
 // Columns: _timeslice, slice, project, firma, linea, veces, hosts
-_sourceCategory=prod/*/cilogs "ERROR - "
+_sourceCategory={{env}}/*/cilogs "ERROR - "
 | parse regex "^ERROR - \S+ \S+ --> (?<msg>.*)$"
 | parse regex field=msg "\.php(?: on line)? (?<linea>\d+)" nodrop
-| parse field=_sourcecategory "prod/*/*" as project, rest
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | replace(msg, /\d+/, "N") as firma
 | substring(firma, 0, 300) as firma
 | timeslice 15m

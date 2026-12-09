@@ -1,0 +1,248 @@
+"""Monitor: everything the team checks by hand after a deploy, every 15 minutes, for one environment.
+
+  1. detect deploys (new build in code paths, new host group, all workers restarted)       -> deploys.py
+  2. check each deploy: errors in the hour after vs. the previous 7 days, plus traffic      -> deploy_check.py
+  3. new errors outside deploys (scan of every 15-min slice)                               -> deploy_check.find
+  4. traffic anomalies (5xx/4xx rate, volume) with the trained model, prod only            -> model.py
+  5. HTML report, and Teams messages for what is new since the last run
+
+From files (manual UI exports of the queries; names as in config/settings.yaml monitor.queries):
+  python -m log_anomaly.monitor --data data/experiment --env prod --since "2026-12-01 00:00" --until "2026-12-09 07:00"
+
+Live, every 15 minutes (needs SUMO_ACCESS_ID / SUMO_ACCESS_KEY; downloads what is missing into data/live/<env>/,
+keeps history_days of history, and only sends to Teams what was not sent before):
+  python -m log_anomaly.monitor --fetch --env prod --send-teams
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from log_anomaly import deploy_check as dc
+from log_anomaly import report
+from log_anomaly.data import load_all
+from log_anomaly.deploys import detect
+from log_anomaly.extract import ROOT, load_env, load_query, load_settings
+from log_anomaly.incidents import build_incidents, send_to_teams, teams_card, to_alerts
+from log_anomaly.model import AnomalyModel
+from log_anomaly.query import env_prefix
+
+LOCAL_TZ = "America/New_York"
+SLICE = pd.Timedelta("15min")
+
+
+def _files(folder, pattern):
+    return sorted(p for p in Path(folder).glob(pattern) if p.stat().st_size > 0)
+
+
+def _read(paths):
+    return pd.concat([pd.read_csv(p) for p in paths], ignore_index=True) if paths else None
+
+
+# --- live download ---------------------------------------------------------------------------------------------
+
+def fetch(env, folder, cfg):
+    """Download, per query, every complete 15-min period since the last run (first run: history_days)."""
+    from log_anomaly.sumo import SumoClient
+    load_env()
+    if not os.environ.get("SUMO_ACCESS_ID") or not os.environ.get("SUMO_ACCESS_KEY"):
+        sys.exit("Missing SUMO_ACCESS_ID / SUMO_ACCESS_KEY (environment variables or .env)")
+    s = load_settings()["sumo"]
+    client = SumoClient(s["api_endpoint"], os.environ["SUMO_ACCESS_ID"], os.environ["SUMO_ACCESS_KEY"],
+                        s["poll_seconds"], s["job_timeout_minutes"])
+    folder.mkdir(parents=True, exist_ok=True)
+    state_f = folder / "state.json"
+    state = json.loads(state_f.read_text()) if state_f.exists() else {}
+    end = pd.Timestamp.now(tz="UTC").floor("15min")
+    first = end - pd.Timedelta(days=cfg["history_days"])
+    for name, q in cfg["queries"].items():
+        cur = max(pd.Timestamp(state[name]) if name in state else first, first)
+        stem = q["pattern"].replace("*.csv", "")
+        while cur < end:
+            nxt = min(cur + pd.Timedelta("1D"), end)     # first run: one day per search job
+            df = client.run_aggregate(load_query(q["file"], env_prefix(env)), cur.to_pydatetime(), nxt.to_pydatetime(), "UTC")
+            if len(df):
+                if "_timeslice" in df and pd.api.types.is_datetime64_any_dtype(df["_timeslice"]):
+                    # same format as the UI exports, so files from both sources are read the same way
+                    df["_timeslice"] = df["_timeslice"].dt.tz_convert(LOCAL_TZ).dt.strftime("%m/%d/%Y %H:%M:%S.000 %z")
+                df.to_csv(folder / f"{stem}_{cur:%Y%m%d%H%M}.csv", index=False)
+            print(f"  {name} {cur:%m-%d %H:%M} -> {nxt:%m-%d %H:%M} UTC: {len(df)} rows")
+            cur = nxt
+            state[name] = str(cur)
+            state_f.write_text(json.dumps(state, indent=1))
+        for f in folder.glob(f"{stem}_*.csv"):          # drop what is older than the history kept
+            if pd.Timestamp(f.stem.rsplit("_", 1)[1], tz="UTC") < first - pd.Timedelta("1D"):
+                f.unlink()
+    state["since"] = str(first.tz_convert(LOCAL_TZ).tz_localize(None))
+    state["until"] = str(end.tz_convert(LOCAL_TZ).tz_localize(None))
+    state_f.write_text(json.dumps(state, indent=1))
+    return state["since"], state["until"]
+
+
+# --- analysis --------------------------------------------------------------------------------------------------
+
+def traffic(paths, model_path, drop_last):
+    """Score http_counts with the trained model -> (scored rows, incidents, alerts)."""
+    df = pd.concat([load_all(http_counts=str(p)) for p in paths], ignore_index=True)
+    df = df.drop_duplicates(["series", "host", "t"], keep="last")
+    if drop_last:   # a UI export taken mid-slice has an incomplete last 5-min slice
+        df = df[df["t"] < df["t"].max()]
+    model = AnomalyModel.load(model_path)
+    scored = model.score(df)
+    inc = build_incidents(scored)
+    return scored, inc, (to_alerts(inc) if len(inc) else inc), model
+
+
+def _complete(r, window):
+    """A result usable by the message/report even if errors were not checked (traffic-only evidence)."""
+    for k in ("new", "spike", "gone"):
+        r.setdefault(k, pd.DataFrame(columns=["veces", "hosts", "firma", "linea", "usual"]))
+    r.setdefault("total_after", 0)
+    r.setdefault("total_usual", 0.0)
+    r.setdefault("window", window)
+    return r
+
+
+def check_deploys(deploys, errors, inc):
+    out = []
+    cov = errors.attrs["coverage"] if errors is not None else {}
+    for _, d in deploys.sort_values("time").iterrows():
+        p, t = d["project"], d["time"]
+        window = dc.AFTER
+        if p in cov:
+            # deploys of the last hour are checked with the data there is (at least one 15-min slice)
+            end = max(b for _, b in cov[p] if b >= t) if any(b >= t for _, b in cov[p]) else t
+            window = min(dc.AFTER, (end - (t.floor(SLICE) + SLICE)).floor(SLICE))
+            r = (dc.check(d, errors, window) if window >= SLICE
+                 else dict(verdict="pending", reason="deploy en curso: menos de 15 min de datos"))
+        else:
+            r = dict(verdict="skip", reason="sin logs de errores de este proyecto")
+        if inc is not None and len(inc):
+            t0 = pd.Timestamp(t).tz_localize(LOCAL_TZ)
+            tr = inc[(inc["project"] == p) & (inc["end"] > t0) & (inc["start"] < t0 + max(window, SLICE))]
+            if len(tr):
+                r = _complete(r, max(window, SLICE))
+                r["traffic"], r["verdict"] = tr, "fail"
+                r.pop("reason", None)
+        out.append((d, r))
+    return out
+
+
+def run(folder, env, since=None, until=None, report_path=None, send=False, live=False):
+    cfg = load_settings()["monitor"]
+    q = cfg["queries"]
+    files = {k: _files(folder, v["pattern"]) for k, v in q.items()}
+    print(f"{env} · {folder}: " + ", ".join(f"{k} {len(v)}" for k, v in files.items()))
+
+    deploys = detect(_read(files["deploy_builds"]), _read(files["host_starts"]), _read(files["app_restarts"]))
+    err_files = files["ci_errors"] + files["app_errors"]
+    errors = dc.load_errors(err_files, since, until) if err_files else None
+
+    scored = inc = None
+    alerts = pd.DataFrame()
+    notes = []
+    if env in cfg["traffic_envs"] and files["http_counts"]:
+        scored, inc, alerts, model = traffic(files["http_counts"], ROOT / cfg["traffic_model"], drop_last=not live)
+        traffic_note = f"modelo entrenado {model.trained_on[0][:10]} → {model.trained_on[1][:10]}"
+    elif env not in cfg["traffic_envs"]:
+        traffic_note = f"no aplica en {env}: el modelo aprendió el tráfico de producción"
+    else:
+        traffic_note = "sin export de http_counts"
+
+    # period = what the inputs cover
+    times = ([errors["t"].min(), errors["t"].max() + SLICE] if errors is not None else []) + \
+            ([report._local(scored["t"].min()), report._local(scored["t"].max())] if scored is not None and len(scored) else [])
+    start = pd.Timestamp(since) if since else min(times) if times else None
+    end = pd.Timestamp(until) if until else max(times) if times else None
+    if start is None:
+        sys.exit("no error or traffic data found")
+    deploys = deploys[(deploys["time"] >= start) & (deploys["time"] <= end)] if len(deploys) else deploys
+    checked = check_deploys(deploys, errors, inc)
+
+    # new errors outside deploys: drop what a deploy check already explains (deploy in the hour before)
+    # live: only the slices of the last hour are new (earlier ones were scanned by previous runs)
+    findings = dc.find(errors, start=(end - pd.Timedelta("1h")) if live else None) if errors is not None else []
+    near = lambda p, t: any(d["project"] == p and pd.Timedelta(0) <= t - d["time"] <= dc.AFTER + SLICE for d, _ in checked)
+    findings = [f for f in findings if not near(f[0], f[1])]
+    # traffic alerts that are not part of a deploy check
+    if len(alerts):
+        in_deploy = lambda a: any(d["project"] == a["project"] and
+                                  pd.Timestamp(d["time"]).tz_localize(LOCAL_TZ) <= a["start"] <= pd.Timestamp(d["time"]).tz_localize(LOCAL_TZ) + dc.AFTER
+                                  for d, _ in checked)
+        alerts = alerts[[not in_deploy(a) for _, a in alerts.iterrows()]]
+
+    n_fail = sum(r["verdict"] == "fail" for _, r in checked)
+    print(f"{start:%b %d %H:%M} -> {end:%b %d %H:%M}: {len(checked)} deploys ({n_fail} con problemas), "
+          f"{len(findings)} momentos con errores nuevos fuera de deploys, {len(alerts)} alertas de tráfico")
+    for d, r in checked:
+        if r["verdict"] == "fail":
+            print("\n" + dc.message(d, r))
+    for p, t, r in findings:
+        print("\n" + dc.message({"project": p, "time": t, "builds": "errores fuera de deploy"}, r))
+
+    if report_path:
+        if not any(r["verdict"] in ("ok", "fail") for _, r in checked) and len(checked):
+            notes.append("Ningún deploy tenía datos de errores suficientes alrededor (24 h antes y 15 min después).")
+        if errors is None:
+            notes.append("Sin exports de errores (ci_errors / app_errors).")
+        meta = dict(env=env, start=start, end=end, period=f"{start:%b %d %H:%M} – {end:%b %d %H:%M}",
+                    source="Entradas: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
+                           + (" …" if sum(map(len, files.values())) > 12 else ""),
+                    traffic_note=traffic_note, notes=notes)
+        report.build_monitor(report_path, meta=meta, deploys=checked, findings=findings, traffic_alerts=alerts,
+                             scored=scored, errors=errors, errors_short=dc.short)
+        print(f"\nreport: {report_path}")
+
+    if send:
+        sent_f = Path(folder) / "sent.json"            # only what was not sent in a previous run
+        sent = set(json.loads(sent_f.read_text())) if sent_f.exists() else set()
+        cards = []
+        for d, r in checked:
+            key = f"deploy|{d['project']}|{d['time']}"
+            if r["verdict"] == "fail" and key not in sent:
+                cards.append((key, dc.teams_card(d, r)))
+        for p, t, r in findings:
+            key = f"scan|{p}|{t}"
+            if key not in sent:
+                cards.append((key, dc.teams_card({"project": p, "time": t, "builds": "errores fuera de deploy"}, r)))
+        new_alerts = alerts[[f"traffic|{a['series']}|{a['start']}" not in sent for _, a in alerts.iterrows()]] if len(alerts) else alerts
+        if len(new_alerts):
+            cards.append(([f"traffic|{a['series']}|{a['start']}" for _, a in new_alerts.iterrows()], teams_card(new_alerts)))
+        load_env()
+        for key, card in cards:
+            print("Teams:", send_to_teams(card))
+            sent.update(key if isinstance(key, list) else [key])
+        sent_f.write_text(json.dumps(sorted(sent)))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--env", default="prod", help="prod (default), qa, dev")
+    ap.add_argument("--data", help="folder with the exports (manual mode)")
+    ap.add_argument("--fetch", action="store_true", help="download the latest data from the Sumo API into data/live/<env>/")
+    ap.add_argument("--since", help="start of the range the exports cover (manual mode)")
+    ap.add_argument("--until", help="end of that range (manual mode)")
+    ap.add_argument("--report", nargs="?", const="auto", help="HTML report (default reports/monitor_<env>.html)")
+    ap.add_argument("--send-teams", action="store_true", help="post what is new to TEAMS_WEBHOOK_URL (.env)")
+    a = ap.parse_args()
+    if bool(a.data) == bool(a.fetch):
+        ap.error("give --data FOLDER or --fetch")
+    cfg = load_settings()["monitor"]
+    if a.env not in cfg["environments"]:
+        ap.error(f"unknown env {a.env}; add it to config/settings.yaml monitor.environments")
+    folder = Path(a.data) if a.data else ROOT / "data" / "live" / a.env
+    since, until = a.since, a.until
+    if a.fetch:
+        since, until = fetch(a.env, folder, cfg)
+    report_path = None
+    if a.report:
+        report_path = ROOT / "reports" / f"monitor_{a.env}.html" if a.report == "auto" else Path(a.report)
+        report_path.parent.mkdir(exist_ok=True)
+    run(folder, a.env, since, until, report_path, a.send_teams, live=a.fetch)
+
+
+if __name__ == "__main__":
+    main()

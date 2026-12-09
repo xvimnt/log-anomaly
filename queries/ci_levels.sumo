@@ -1,8 +1,9 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query ci_levels --env qa
 // Lines per level in PHP/CodeIgniter application logs ("LEVEL - date --> message") every 5 min.
 // Columns: _timeslice, project, _sourcehost, level, lines
-_sourceCategory=prod/*/cilogs
+_sourceCategory={{env}}/*/cilogs
 | parse regex "^(?<level>[A-Z]+) - " nodrop
 | if(isBlank(level), "OTHER", level) as level
-| parse field=_sourcecategory "prod/*/*" as project, rest
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | timeslice 5m
 | count as lines by _timeslice, project, _sourcehost, level

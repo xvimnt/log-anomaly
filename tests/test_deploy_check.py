@@ -46,17 +46,21 @@ rows += [("api", t_, "fixed error", "20", 30) for t_ in t if t_ < pd.Timestamp("
 rows += [("api", t_, "new error", "30", 6) for t_ in t if t_ >= pd.Timestamp("2026-12-03 10:30")]
 rows += [("api", t_, "rare error", "40", 1) for t_ in t[::48]]                     # every 12 h
 rows += [("api", t_, "rare error", "40", 40) for t_ in t if t_ >= pd.Timestamp("2026-12-03 10:30")]
+rows += [("api", t_, "steady error", "50", 1) for t_ in t if t_ < pd.Timestamp("2026-12-03 10:30")]   # 4/h
+rows += [("api", t_, "steady error", "50", 40) for t_ in t if t_ >= pd.Timestamp("2026-12-03 10:30")]  # jumps
 e = pd.DataFrame(rows, columns=["project", "t", "firma", "linea", "veces"]).assign(hosts=1)
 e["sig"] = e["firma"] + "|" + e["linea"]
 
 r = check({"project": "api", "time": pd.Timestamp("2026-12-03 10:17")}, e)
 assert r["verdict"] == "fail", r["verdict"]
-assert list(r["new"]["firma"]) == ["new error"], r["new"]
-assert list(r["spike"]["firma"]) == ["rare error"], r["spike"]
+assert sorted(r["new"]["firma"]) == ["new error", "rare error"], r["new"]   # rare before = new
+assert list(r["spike"]["firma"]) == ["steady error"], r["spike"]
 assert list(r["gone"]["firma"]) == ["fixed error"], r["gone"]
 
 ok = check({"project": "api", "time": pd.Timestamp("2026-12-03 06:02")}, e)
 assert ok["verdict"] == "ok", (ok["new"], ok["spike"])
 early = check({"project": "api", "time": pd.Timestamp("2026-12-01 10:00")}, e)
 assert early["verdict"] == "skip"                                               # < 24 h of history
+short = check({"project": "api", "time": pd.Timestamp("2026-12-03 10:17")}, e, pd.Timedelta("15min"))
+assert "new error" in list(short["new"]["firma"]), short["new"]                 # 6 in the first 15 min >= NEW_MIN
 print("ok:", len(dep), "deploys detected | fail/ok/skip verdicts as expected")

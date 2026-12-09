@@ -227,7 +227,7 @@ If these match known incidents, that's the strongest validation we can get today
 | `src/log_anomaly/incidents.py` | Incidents, alert grouping, Teams Adaptive Card |
 | `src/log_anomaly/evaluate.py` | Simulated failures and detection rate |
 | `src/log_anomaly/demo.py`, `report.py` | Demo pipeline and HTML report (`reports/demo.html`) |
-| `exploration/` | First prototypes (one day of data, rolling statistics, Isolation Forest) |
+| `exploration/` | First prototypes (one day of data, rolling statistics, Isolation Forest); removed Dec 9, in git history |
 
 Run the demo:
 ```bash

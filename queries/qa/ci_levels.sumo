@@ -1,0 +1,7 @@
+// GENERATED from queries/ci_levels.sumo for qa - do not edit; run: python -m log_anomaly.query --write
+_sourceCategory=qa/*/cilogs
+| parse regex "^(?<level>[A-Z]+) - " nodrop
+| if(isBlank(level), "OTHER", level) as level
+| parse field=_sourcecategory "qa/*/*" as project, rest
+| timeslice 5m
+| count as lines by _timeslice, project, _sourcehost, level

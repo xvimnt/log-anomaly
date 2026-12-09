@@ -1,13 +1,14 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query host_starts --env qa
 // When each host with a build number in its name (blue/green deploys: ALERTMESSAGE-API-Build198-2,
 // AppDev-SEEMYPortal-Build84-1) really started and stopped working. A new group of hosts = a deploy.
 // Uses the first/last 15-min slice with real activity (>= 20 lines): min(_messagetime) is not reliable here,
 // a few lines are stamped with a date and no time and show up at 00:00 / 19:00.
 // Production: runs every 15 min (deploy check). Manually: run over 7-30 days and export the Aggregates tab.
 // Columns: project, _sourcehost, first_active, last_active, active_slices
-_sourceCategory=prod/* _sourceHost=*Build*
+_sourceCategory={{env}}/* _sourceHost=*Build*
   !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
-  !_sourceCategory=*hostmetrics !_sourceCategory=prod/aws/* !_sourceCategory=prod/crowdstrike/*
-| parse field=_sourcecategory "prod/*/*" as project, rest
+  !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | timeslice 15m
 | count as lines by _timeslice, project, _sourcehost
 | where lines >= 20

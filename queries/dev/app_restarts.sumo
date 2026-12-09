@@ -1,0 +1,8 @@
+// GENERATED from queries/app_restarts.sumo for dev - do not edit; run: python -m log_anomaly.query --write
+_sourceCategory=dev/* "Lifespan cycle started"
+| parse field=_sourcecategory "dev/*/*" as project, rest
+| timeslice 5m
+| count as starts by _timeslice, project, _sourcehost
+| formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
+| fields slice, project, _sourcehost, starts
+| sort by slice asc
