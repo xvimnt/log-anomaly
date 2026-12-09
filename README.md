@@ -30,6 +30,16 @@ Sumo Logic ──(Search Job API)──> 5-min aggregated data ──> model ─
 All queries use `timeslice 5m` and exclude health checks (ELB, Route53, KEMP, Datadog).
 Before the first download, **run each query in the Sumo UI for 1 hour** and check the Aggregates tab.
 
+**Post-deploy check queries** (run every 15 min in production; see *Commands → Post-deploy check*):
+
+| File | Output | Projects |
+|---|---|---|
+| `deploy_builds.sumo` | build ids in code paths per host, first/last seen (a new id = a deploy) | apps with `live-N` / `build-portal-N` paths: integration-api, integration-py, rabbitmq, portal, accessportal, ... |
+| `host_starts.sumo` | first/last 15-min slice with activity per host (a new host group = a deploy) | blue/green apps with `-BuildN` host names: alertmessage-api, alertmessage-cti, ... |
+| `app_restarts.sumo` | start-up lines per host (all hosts restarting all their workers together = a deploy; a single worker recycled is not) | apps without a build id: mmint (integration-mm-fa) |
+| `ci_errors.sumo` | ERROR lines by signature (message + PHP line), 15-min slices | PHP/CodeIgniter apps |
+| `app_errors.sumo` | ERROR/CRITICAL/FATAL lines by signature (log file + code file + message + line), 15-min slices | every other app log: integration-py, rabbitmq, mmint, apps-py, data-api, phi-service, stella-cai, notify, ... (new projects automatically) |
+
 ## Structure
 
 ```
@@ -44,6 +54,8 @@ src/log_anomaly/model.py          quantile model + anomaly rules
 src/log_anomaly/incidents.py      incidents, alert grouping, Teams Adaptive Card
 src/log_anomaly/evaluate.py       simulated failures, detection rate
 src/log_anomaly/score.py          score any export with a trained model (+ HTML report)
+src/log_anomaly/deploys.py        detect deploys from the logs (build ids, new host groups, app restarts)
+src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, increased, gone)
 src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports
 data/sample/                      October sample used by the demo
 data/experiment/                  exports for experiments (e.g. fault injection)
@@ -119,7 +131,62 @@ Scores any Aggregates-tab export of the per-host queries (`queries/*.sumo`) with
 
 Always writes `reports/score_alerts.csv`.
 
-### 4. Demo (train + measure + report)
+### 4. Post-deploy check (manual exports until the API key arrives)
+
+Replaces the manual review the team does in Sumo after every deploy: for each deploy, the hour after it is
+compared with the previous 7 days of the same project. Errors that already existed at the same level are ignored.
+
+1. Export from the Sumo UI (Aggregates tab → Export CSV) into `data/experiment/`:
+
+   | Query | Range | File |
+   |---|---|---|
+   | `queries/deploy_builds.sumo` | 7–30 days | `deploy_builds.csv` |
+   | `queries/host_starts.sumo` | same | `host_starts.csv` |
+   | `queries/app_restarts.sumo` | same | `app_restarts.csv` |
+   | `queries/ci_errors.sumo` | 7 days (split into 2–3 day parts if it hits 100k rows) | `ci_errors.csv` (or `ci_errors_1.csv`, ...) |
+   | `queries/app_errors.sumo` | same | `app_errors.csv` (or `app_errors_1.csv`, ...) |
+
+   Use **Manual** parse mode in Sumo (not Auto Parse); the queries do their own parsing and run faster.
+
+2. Detect the deploys:
+   ```bash
+   .venv/bin/python -m log_anomaly.deploys --builds data/experiment/deploy_builds.csv \
+       --hosts data/experiment/host_starts.csv --restarts data/experiment/app_restarts.csv
+   # -> data/experiment/deploys_detected.csv (time, project, apps, builds, signal); each input is optional
+   ```
+
+3. Check each deploy:
+   ```bash
+   .venv/bin/python -m log_anomaly.deploy_check --deploys data/experiment/deploys_detected.csv \
+       --errors data/experiment          # reads every *_errors*.csv there (PHP and Python together)
+   # -> one message per deploy + reports/deploy_check.csv + reports/deploy_check_teams.json (Teams cards)
+   ```
+   Add `--send-teams` to post the failed deploys to `TEAMS_WEBHOOK_URL` (from `.env`), and `--teams-all` to also
+   post the OK ones.
+
+| Result | Meaning |
+|---|---|
+| ✅ | no new errors and no increases in the hour after the deploy |
+| ❌ `NUEVO` | a signature never seen in the previous 7 days, ≥ 5 times |
+| ❌ `SUBIÓ` | a known signature ≥ 4× its usual hourly count and +30 |
+| `YA NO OCURRE` | a frequent error that stopped after the deploy (likely fixed) |
+| ⏭️ | less than 24 h of error history before the deploy, or the export ends too soon after it |
+
+Deploy detection was checked against Bitbucket merges (Nov 10 – Dec 8): alertmessage-api 11 of 11 deploys and
+integration-api 23 of 24 follow a merge to `master` (alertmessage-api within 15 min); mmint matches the merges to `main`,
+including two reverts (Nov 16, Dec 2).
+
+Messages every deploy produces by itself (gunicorn `Worker ... was sent SIGTERM`) are ignored: list `IGNORE` in
+`deploy_check.py`.
+
+Caught on past data: integration-py `live-576` (Nov 17 14:42, after LSSF-1049 / PR #1054): `int-py can't start: Vault
+setting problem(s)` ~17k times on 5 hosts for 30 min.
+
+Limitations: a project's deploys are only detected if one of the three signals applies to it. Apps that log few
+errors (mmint) need the HTTP 5xx/latency signal too: the reverted mmint deploy of Nov 16 left no error lines. A restart without a code change (`app_restarts`) is also reported as
+a deploy; checking errors after it is still useful.
+
+### 5. Demo (train + measure + report)
 
 ```bash
 .venv/bin/python -m log_anomaly.demo                    # -> reports/demo.html, reports/teams_card.json, reports/alerts.csv
@@ -129,11 +196,12 @@ Always writes `reports/score_alerts.csv`.
 Trains on the October sample in `data/sample/`, scores the last week, plants 200 simulated failures to
 measure detection, and saves the model to `models/demo/model.joblib` (used by `score`).
 
-### 5. Tests
+### 6. Tests
 
 ```bash
 .venv/bin/python tests/test_sumo.py              # Sumo API client against mocked responses
 .venv/bin/python tests/test_import_manual.py     # manual-export importer (overlap, DST change, gaps, truncated file)
+.venv/bin/python tests/test_deploy_check.py      # deploy detection (3 signals) and before/after error comparison
 ```
 
 ### Exploration scripts (first prototypes, one day of data)
@@ -191,6 +259,10 @@ Code: `data.py` (long format + calendar features), `model.py` (quantile model + 
 | Validate against real incidents (JIRA) | ⏳ |
 | 5-min scoring in AWS + Teams alert | ⏳ |
 | "Useful / false alarm" feedback from Teams | ⏳ |
+| Post-deploy check: deploy detection + before/after error comparison | ✅ prototype on manual exports (PHP); Python query pending real test |
+| Post-deploy check: deploys of blue/green apps (alertmessage-api) and mmint | ✅ validated against Bitbucket merges |
+| Post-deploy check: Teams card per deploy | ✅ (`--send-teams`) |
+| Post-deploy check every 15 min + Teams message per deploy | ⏳ (needs the Sumo Access Key) |
 
 ## Model (plan)
 

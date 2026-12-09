@@ -40,6 +40,12 @@ deploy_check:
     deploy_builds:
       file: queries/deploy_builds.sumo
       keys: [project, _sourcehost, build, first_seen, last_seen]
+    host_starts:
+      file: queries/host_starts.sumo
+      keys: [project, _sourcehost, first_active, last_active]
+    app_restarts:
+      file: queries/app_restarts.sumo
+      keys: [slice, project, _sourcehost]
     ci_errors:
       file: queries/ci_errors.sumo
       keys: [_timeslice, slice, project, firma, linea]

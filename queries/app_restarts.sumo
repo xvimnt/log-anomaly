@@ -1,0 +1,12 @@
+// App start-up lines, for projects without a build id in their logs (mmint = integration-mm-fa: FastAPI
+// logs "Lifespan cycle started" on start). All hosts of a project restarting within minutes = a deploy
+// (or a restart; either way worth checking the errors after it). Add other apps' start-up messages here.
+// Production: runs every 15 min (deploy check). Manually: run over 7-30 days and export the Aggregates tab.
+// Columns: slice, project, _sourcehost, starts
+_sourceCategory=prod/* "Lifespan cycle started"
+| parse field=_sourcecategory "prod/*/*" as project, rest
+| timeslice 5m
+| count as starts by _timeslice, project, _sourcehost
+| formatDate(_timeslice, "yyyy-MM-dd HH:mm", "America/New_York") as slice
+| fields slice, project, _sourcehost, starts
+| sort by slice asc
