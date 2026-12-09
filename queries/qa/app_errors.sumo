@@ -1,13 +1,21 @@
 // GENERATED from queries/app_errors.sumo for qa - do not edit; run: python -m log_anomaly.query --write
-_sourceCategory=qa/* ("ERROR" OR "CRITICAL" OR "FATAL")
+_sourceCategory=qa/* (error OR critical OR fatal OR severe OR exception OR traceback OR *Error OR *Exception)
   !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs !_sourceCategory=*iislogs
-  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
-  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
-  !_sourceCategory=*hostmetrics !_sourceCategory=qa/aws/* !_sourceCategory=qa/crowdstrike/*
-| parse regex "(?<lvl>\bERROR\b|\bCRITICAL\b|\bFATAL\b)[\]:]*\s*(?<msg>[^\r\n]*)" nodrop
-| if(isBlank(_loglevel), lvl, toUpperCase(_loglevel)) as level
-| where level = "ERROR" or level = "CRITICAL" or level = "FATAL"
+  !_sourceCategory=*eventlog* !_sourceCategory=*EventLog* !_sourceCategory=*securityLog* !_sourceCategory=*authLogs*
+  !_sourceCategory=*authlogs* !_sourceCategory=*hostmetrics !_sourceCategory=qa/aws/* !_sourceCategory=qa/crowdstrike/*
+  (!_sourceCategory=*varlogs OR _sourceName=*daemon.log OR _sourceName=*user.log)
+| parse regex "^[A-Z][a-z]{2}\s+\d+\s+[\d:]+\s+\S+\s+(?<prog>[^\[:\s]+)(?:\[\d+\])?:\s?(?<sysmsg>.*)" nodrop
+| where !(_sourceCategory matches "*varlogs") or prog matches "python*" or prog matches "gunicorn*" or prog matches "uwsgi*"
+    or prog matches "celery*" or prog matches "node*" or prog matches "java*" or prog matches "php*"
+| if(isBlank(sysmsg), _raw, sysmsg) as text
+| parse regex field=text "(?<tok>\b(?:DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL|SEVERE)\b)[\]\"':,|\s]*(?<msg>[^\r\n]*)" nodrop
+| parse regex field=text "(?<lvl>(?i:\[(?:error|err|critical|crit|fatal)\]|\"(?:error|critical|fatal)\"|\blevel[=:]\s*\"?(?:error|critical|fatal)\b|\b(?:error|critical|fatal):))[\]\"':,]*\s*(?<msg2>[^\r\n]*)" nodrop
+| parse regex field=text "(?s)^(?:.*[\r\n])?[ \t]*(?<exc>(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)(?::[^\r\n]*)?)[ \t\r\n]*$" nodrop
+| if(!isBlank(tok), tok, if(!isBlank(lvl) or !isBlank(exc), "ERROR", "")) as level
+| where level = "ERROR" or level = "CRITICAL" or level = "FATAL" or level = "SEVERE"
+| if(!isBlank(tok), msg, if(!isBlank(lvl), msg2, exc)) as msg
 | replace(msg, /\\n.*/, "") as msg
+| if(isBlank(msg) or msg matches "Traceback*", if(isBlank(exc), msg, exc), msg) as msg
 | where !isBlank(msg)
 | parse regex field=msg "^(?:[\w.\-]+:)?(?<codefile>[\w./\-]+\.py):(?<line>\d+):\s*(?:pid: \d+ )?(?<rest_msg>.*)" nodrop
 | if(isBlank(rest_msg), msg, rest_msg) as msg
@@ -15,6 +23,7 @@ _sourceCategory=qa/* ("ERROR" OR "CRITICAL" OR "FATAL")
 | if(isBlank(codefile), tbfile, codefile) as codefile
 | if(isBlank(line), tbline, line) as line
 | parse regex field=_sourcename "(?<logfile>[^/\\]+)$" nodrop
+| if(isBlank(prog), logfile, concat(logfile, " ", prog)) as logfile
 | parse field=_sourcecategory "qa/*/*" as project, rest
 | concat(logfile, " ", codefile, ": ", msg) as signature
 | replace(signature, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as signature

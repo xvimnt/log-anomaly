@@ -302,6 +302,7 @@ details.inc summary{cursor:pointer;list-style:none}details.inc summary::-webkit-
 .tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;border:1px solid var(--border);
 margin-right:6px;color:var(--text-primary)}
 .badge{white-space:nowrap}
+.warnbox{border:1px solid var(--warning);border-radius:10px;padding:12px 16px;margin:16px 0}.warnbox ul{margin:6px 0 0;padding-left:20px}
 .sig{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text-secondary);word-break:break-word}
 """
 
@@ -506,6 +507,7 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
 <h1>Log monitor · {_esc(meta["env"])}</h1>
 <p class="sub">{_esc(meta["source"])}</p>
 <div class="tiles">{tiles_html}</div>
+{f'<div class="warnbox"><b>⚠ Check before reading</b><ul>{notes}</ul></div>' if notes else ''}
 <h2>Timeline</h2>{timeline}
 <h2>Deploys with problems</h2>{"".join(cards) or none}
 <h2>New errors outside deploys</h2>{"".join(scan_cards) or none}
@@ -514,7 +516,6 @@ def build_monitor(path, *, meta, deploys, findings, traffic_alerts, scored, erro
 <h2>Deploys checked</h2>
 {'<table><tr><th>Time</th><th>Project</th><th>Build</th><th>Result</th><th>Summary</th></tr>' + "".join(rows) + '</table>' if rows else none}
 {f'<details><summary class="muted">{len(skipped)} deploys without enough data to check</summary><table><tr><th>Time</th><th>Project</th><th>Build</th><th>Reason</th></tr>{"".join(skipped)}</table></details>' if skipped else ''}
-{f'<h2>Notas</h2><ul>{notes}</ul>' if notes else ''}
 <div id="tip"></div></div><script>{JS}</script></body></html>"""
     with open(path, "w") as f:
         f.write(doc)

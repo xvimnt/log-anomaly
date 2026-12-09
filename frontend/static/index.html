@@ -33,8 +33,8 @@ table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
 td.x{width:30px}td.x button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:18px}
 .err{color:var(--bad)}.ok{color:var(--good)}.warn{color:var(--warn)}
-#gen{background:var(--accent);border:0;color:#fff;font:inherit;font-size:17px;font-weight:600;padding:12px 34px;border-radius:8px;cursor:pointer;margin-top:12px}
-#gen:disabled{background:#3a3a3a;color:#888;cursor:not-allowed}
+#gen,.genbtn{background:var(--accent);border:0;color:#fff;font:inherit;font-size:17px;font-weight:600;padding:12px 34px;border-radius:8px;cursor:pointer;margin-top:12px}
+#gen:disabled,.genbtn:disabled{background:#3a3a3a;color:#888;cursor:not-allowed}
 .spin{display:inline-block;width:16px;height:16px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}
 @keyframes s{to{transform:rotate(360deg)}}
 #result{display:none}
@@ -55,7 +55,28 @@ details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 </section>
 
 <section class="card">
-  <h2><span class="step">2</span> Run the queries in Sumo Logic</h2>
+  <h2><span class="step">2</span> Get the data</h2>
+  <div class="seg" id="modes">
+    <button data-mode="auto">Automatic (Sumo Logic API)</button>
+    <button data-mode="manual">Upload exports</button>
+  </div>
+</section>
+
+<div id="auto">
+<section class="card">
+  <h2><span class="step">3</span> Generate the report</h2>
+  <div class="muted">Downloads the latest data from Sumo Logic and reports deploys, new errors and traffic alerts of the last:</div>
+  <div class="seg" id="hours">
+    <button data-h="0.25">15 minutes</button><button data-h="1">1 hour</button><button data-h="6">6 hours</button><button data-h="24">24 hours</button><button data-h="48">2 days</button>
+  </div>
+  <div class="muted" style="margin-top:8px" id="autonote"></div>
+  <button id="genlive" class="genbtn">Generate report</button>
+</section>
+</div>
+
+<div id="manual">
+<section class="card">
+  <h2><span class="step">3</span> Run the queries in Sumo Logic</h2>
   <ol class="how">
     <li>Click <b>Copy</b> and paste the query in a new Sumo Logic search.</li>
     <li>Set the time range to <b id="range">Last 2 days</b> and the parse mode to <b>Manual</b>.</li>
@@ -65,7 +86,7 @@ details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 </section>
 
 <section class="card">
-  <h2><span class="step">3</span> Drop the exported CSV files</h2>
+  <h2><span class="step">4</span> Drop the exported CSV files</h2>
   <div class="muted">Any file name works: each file is recognized by its columns. Add them straight from the Downloads folder.</div>
   <div id="drop"><b>Drag and drop CSV files here</b><div class="muted">or click to choose them</div></div>
   <input type="file" id="pick" accept=".csv" multiple hidden>
@@ -74,10 +95,11 @@ details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 </section>
 
 <section class="card">
-  <h2><span class="step">4</span> Generate the report</h2>
+  <h2><span class="step">5</span> Generate the report</h2>
   <div class="muted" id="ready">Add at least one errors export (app_errors, ci_errors or http_errors).</div>
-  <button id="gen" disabled>Generate report</button>
+  <button id="gen" class="genbtn" disabled>Generate report</button>
 </section>
+</div>
 
 <section class="card" id="result">
   <div class="row"><h2 style="margin:0">Report</h2><span id="summary" class="muted"></span>
@@ -90,7 +112,7 @@ details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let cfg, env = "prod", files = [], queries = [];
+let cfg, env = "prod", files = [], queries = [], mode = "auto", hours = 24;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -104,7 +126,25 @@ async function init() {
   $("#range").textContent = `Last ${cfg.export_days} days`;
   $("#envs").innerHTML = cfg.environments.map(e => `<button data-env="${e}">${e}</button>`).join("");
   $("#envs").onclick = e => { if (e.target.dataset.env) setEnv(e.target.dataset.env); };
+  $("#modes").onclick = e => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
+  $("#hours").onclick = e => { if (e.target.dataset.h) setHours(+e.target.dataset.h); };
+  setHours(24);
+  setMode(cfg.api ? "auto" : "manual");
+  if (!cfg.api) $("#modes [data-mode=auto]").disabled = true;
   await setEnv("prod");
+}
+
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  $("#auto").hidden = m !== "auto"; $("#manual").hidden = m !== "manual";
+}
+
+function setHours(h) {
+  hours = h;
+  document.querySelectorAll("#hours button").forEach(b => b.classList.toggle("on", +b.dataset.h === h));
+  $("#autonote").textContent = `Windows end at the last complete 15-minute slice. Errors are compared with the previous 7 days. The first report of an ` +
+    `environment downloads ${cfg.history_days} days of history and takes a few minutes; later ones take under a minute.`;
 }
 
 async function setEnv(e) {
@@ -185,30 +225,32 @@ function renderFiles() {
 }
 
 // ---- generate ----
-$("#gen").onclick = async () => {
-  const b = $("#gen");
-  b.disabled = true; b.innerHTML = '<span class="spin"></span>Generating…';
-  try {
-    const r = await api(`/api/generate?session=${cfg.session}&env=${env}`, {method: "POST"});
-    $("#result").style.display = "block";
-    $("#log").textContent = r.log;
-    if (r.ok) {
-      $("#summary").textContent = r.summary;
-      $("#frame").src = r.report + "?t=" + Date.now();
-      $("#open").href = r.report;
-      $("#frame").hidden = false; $("#open").hidden = false;
-    } else {
-      $("#summary").innerHTML = '<span class="err">The report could not be generated. See the run log below.</span>';
-      $("#frame").hidden = true; $("#open").hidden = true;
-      document.querySelector("#result details").open = true;
-    }
-    $("#result").scrollIntoView({behavior: "smooth"});
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    b.disabled = false; b.textContent = "Generate report";
+function showResult(r) {
+  $("#result").style.display = "block";
+  $("#log").textContent = r.log;
+  if (r.ok) {
+    $("#summary").textContent = r.summary;
+    $("#frame").src = r.report;
+    $("#open").href = r.report;
+    $("#frame").hidden = false; $("#open").hidden = false;
+    document.querySelector("#result details").open = false;
+  } else {
+    $("#summary").innerHTML = '<span class="err">The report could not be generated. See the run log below.</span>';
+    $("#frame").hidden = true; $("#open").hidden = true;
+    document.querySelector("#result details").open = true;
   }
-};
+  $("#result").scrollIntoView({behavior: "smooth"});
+}
+
+async function generate(button, url, busy) {
+  button.disabled = true; button.innerHTML = `<span class="spin"></span>${busy}`;
+  try { showResult(await api(url, {method: "POST"})); }
+  catch (err) { alert(err.message); }
+  finally { button.disabled = false; button.textContent = "Generate report"; }
+}
+
+$("#gen").onclick = () => generate($("#gen"), `/api/generate?session=${cfg.session}&env=${env}`, "Generating…");
+$("#genlive").onclick = () => generate($("#genlive"), `/api/live?env=${env}&hours=${hours}`, "Downloading from Sumo Logic and checking…");
 
 init();
 </script>

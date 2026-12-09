@@ -27,7 +27,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from log_anomaly import monitor  # noqa: E402
-from log_anomaly.extract import load_query, load_settings  # noqa: E402
+from log_anomaly.extract import load_env, load_query, load_settings  # noqa: E402
 from log_anomaly.query import env_prefix  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -138,7 +138,10 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if path == "/api/config":
                 cfg = load_settings()["monitor"]
+                load_env()
+                api = bool(os.environ.get("SUMO_ACCESS_ID") and os.environ.get("SUMO_ACCESS_KEY"))
                 return self._json({"environments": list(cfg["environments"]), "export_days": cfg.get("export_days", 2),
+                                   "api": api, "history_days": cfg["history_days"],
                                    "traffic_envs": cfg["traffic_envs"], "session": uuid.uuid4().hex[:16]})
             if path == "/api/queries":
                 env = q.get("env", "prod")
@@ -174,6 +177,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(list_files(folder))
             if path == "/api/generate":
                 return self._generate(q)
+            if path == "/api/live":
+                return self._live(q)
         except Exception as e:  # noqa: BLE001
             return self._json({"error": str(e)}, 400)
         self.send_error(404)
@@ -201,6 +206,28 @@ class Handler(SimpleHTTPRequestHandler):
         (folder / (dest.name + ".json")).write_text(json.dumps(meta))
         return self._json(list_files(folder))
 
+    def _live(self, q):
+        """Download what is new from the Sumo API (data/live/<env>/, shared with scheduled runs) and build the report.
+        The first run per environment downloads monitor.history_days of history and takes several minutes."""
+        env = q.get("env", "prod")
+        cfg = load_settings()["monitor"]
+        if env not in cfg["environments"]:
+            return self._json({"error": f"unknown environment {env}"}, 400)
+        hours = float(q.get("hours", 24))
+        folder = ROOT / "data" / "live" / env
+        report = REPORTS / f"ui_live_{env}.html"
+        REPORTS.mkdir(exist_ok=True)
+
+        def work():
+            since, until, _ = monitor.fetch(env, folder, cfg)
+            monitor.run(folder, env, since, until, report_path=report, live=True, lookback=hours)
+
+        ok, text = _run_logged(work)
+        ok = ok and report.exists()
+        summary = next((l for l in text.splitlines() if " deploys (" in l), "")
+        return self._json({"ok": ok, "report": f"/reports/{report.name}?t={uuid.uuid4().hex[:6]}" if ok else None,
+                           "summary": summary, "log": text[-20000:]})
+
     def _generate(self, q):
         env = q.get("env", "prod")
         folder = session_dir(q.get("session"))
@@ -221,8 +248,23 @@ class Handler(SimpleHTTPRequestHandler):
                 ok = False
         text = log.getvalue()
         summary = next((l for l in text.splitlines() if " deploys (" in l), "")
-        return self._json({"ok": ok, "report": f"/reports/{report.name}" if ok else None, "summary": summary,
+        return self._json({"ok": ok, "report": f"/reports/{report.name}?t={uuid.uuid4().hex[:6]}" if ok else None, "summary": summary,
                            "log": text[-20000:]})
+
+
+def _run_logged(fn):
+    log = io.StringIO()
+    with LOCK, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        try:
+            fn()
+            ok = True
+        except SystemExit as e:
+            print(f"stopped: {e}")
+            ok = False
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            ok = False
+    return ok, log.getvalue()
 
 
 def cleanup(days=2):
@@ -236,6 +278,11 @@ def cleanup(days=2):
 
 
 if __name__ == "__main__":
+    try:   # HTTPS to the Sumo API needs a CA bundle on macOS Python builds
+        import certifi
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    except ImportError:
+        pass
     cleanup()
     os.chdir(ROOT)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

@@ -40,6 +40,9 @@ class SumoClient:
         raise SumoError(f"{method} {url} -> failed after retries ({r.status_code})")
 
     def create_job(self, query: str, start: datetime, end: datetime, time_zone="UTC") -> str:
+        # Sumo reads from/to as wall-clock times in timeZone: convert aware datetimes to it first
+        if start.tzinfo is not None:
+            start, end = (pd.Timestamp(x).tz_convert(time_zone) for x in (start, end))
         body = {"query": query, "from": start.strftime("%Y-%m-%dT%H:%M:%S"),
                 "to": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": time_zone}
         return self._call("POST", self.base, json=body)["id"]

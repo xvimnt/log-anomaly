@@ -58,6 +58,7 @@ def fetch(env, folder, cfg):
     folder.mkdir(parents=True, exist_ok=True)
     state_f = folder / "state.json"
     state = json.loads(state_f.read_text()) if state_f.exists() else {}
+    previous = state.get("until")   # end of the previous run: slices after it have not been scanned yet
     end = pd.Timestamp.now(tz="UTC").floor("15min")
     first = end - pd.Timedelta(days=cfg["history_days"])
     for name, q in cfg["queries"].items():
@@ -81,7 +82,7 @@ def fetch(env, folder, cfg):
     state["since"] = str(first.tz_convert(LOCAL_TZ).tz_localize(None))
     state["until"] = str(end.tz_convert(LOCAL_TZ).tz_localize(None))
     state_f.write_text(json.dumps(state, indent=1))
-    return state["since"], state["until"]
+    return state["since"], state["until"], previous
 
 
 # --- analysis --------------------------------------------------------------------------------------------------
@@ -133,7 +134,11 @@ def check_deploys(deploys, errors, inc):
     return out
 
 
-def run(folder, env, since=None, until=None, report_path=None, send=False, live=False):
+def run(folder, env, since=None, until=None, report_path=None, send=False, live=False, scan_from=None, lookback=None):
+    """Report what happened in a window at the end of the data; everything before it is only the baseline.
+    lookback: hours (0.25 = the last complete 15-min slice, 1 = the last hour, ...), counted back from the end of the
+    data, not from now (the newest slice is only complete at the end of its 15 minutes).
+    scan_from: start of the window when no lookback is given (live: the end of the previous run)."""
     cfg = load_settings()["monitor"]
     q = cfg["queries"]
     files = {k: _files(folder, v["pattern"]) for k, v in q.items()}
@@ -161,23 +166,31 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
     end = pd.Timestamp(until) if until else max(times) if times else None
     if start is None:
         sys.exit("no error or traffic data found")
-    deploys = deploys[(deploys["time"] >= start) & (deploys["time"] <= end)] if len(deploys) else deploys
+    window = end - pd.Timedelta(hours=lookback) if lookback else (pd.Timestamp(scan_from) if scan_from else None)
+    if window is not None:
+        window = max(window, start)
+    # deploys in the window, plus those whose check hour still reaches into it (verdict may have changed)
+    first_deploy = window - dc.AFTER if window is not None else start
+    deploys = deploys[(deploys["time"] >= max(start, first_deploy)) & (deploys["time"] <= end)] if len(deploys) else deploys
     checked = check_deploys(deploys, errors, inc)
 
     # new errors outside deploys: drop what a deploy check already explains (deploy in the hour before)
-    # live: only the slices of the last hour are new (earlier ones were scanned by previous runs)
-    findings = dc.find(errors, start=(end - pd.Timedelta("1h")) if live else None) if errors is not None else []
+    # live: only slices after the previous run are new (earlier ones were reported then)
+    findings = dc.find(errors, start=window) if errors is not None else []
     near = lambda p, t: any(d["project"] == p and pd.Timedelta(0) <= t - d["time"] <= dc.AFTER + SLICE for d, _ in checked)
-    findings = [f for f in findings if not near(f[0], f[1])]
+    findings = [f for f in findings if not near(f[0], f[1]) and f[1] < end]
     # traffic alerts that are not part of a deploy check
     if len(alerts):
         in_deploy = lambda a: any(d["project"] == a["project"] and
                                   pd.Timestamp(d["time"]).tz_localize(LOCAL_TZ) <= a["start"] <= pd.Timestamp(d["time"]).tz_localize(LOCAL_TZ) + dc.AFTER
                                   for d, _ in checked)
         alerts = alerts[[not in_deploy(a) for _, a in alerts.iterrows()]]
+        if window is not None and len(alerts):
+            alerts = alerts[alerts["end"] >= pd.Timestamp(window).tz_localize(LOCAL_TZ)]
 
     n_fail = sum(r["verdict"] == "fail" for _, r in checked)
-    print(f"{start:%b %d %H:%M} -> {end:%b %d %H:%M}: {len(checked)} deploys ({n_fail} with problems), "
+    shown = window if window is not None else start
+    print(f"{shown:%b %d %H:%M} -> {end:%b %d %H:%M}: {len(checked)} deploys ({n_fail} with problems), "
           f"{len(findings)} moments with new errors outside deploys, {len(alerts)} traffic alerts")
     for d, r in checked:
         if r["verdict"] == "fail":
@@ -190,8 +203,9 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
             notes.append("No deploy had enough error data around it (24 h before and 15 min after).")
         if errors is None:
             notes.append("No error exports (app_errors / ci_errors / http_errors).")
-        meta = dict(env=env, start=start, end=end, period=f"{start:%b %d %H:%M} – {end:%b %d %H:%M}",
-                    source="Inputs: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
+        per = (f"{shown:%b %d %H:%M} – {end:%H:%M}" if shown.date() == end.date() else f"{shown:%b %d %H:%M} – {end:%b %d %H:%M}")
+        meta = dict(env=env, start=shown, end=end, period=per,
+                    source=(f"Compared with the history since {start:%b %d %H:%M}. " if window is not None else "") + "Inputs: " + ", ".join(sorted({f.name for v in files.values() for f in v})[:12])
                            + (" …" if sum(map(len, files.values())) > 12 else ""),
                     traffic_note=traffic_note, notes=notes)
         report.build_monitor(report_path, meta=meta, deploys=checked, findings=findings, traffic_alerts=alerts,
@@ -229,6 +243,9 @@ def main():
     ap.add_argument("--until", help="end of that range (manual mode)")
     ap.add_argument("--report", nargs="?", const="auto", help="HTML report (default reports/monitor_<env>.html)")
     ap.add_argument("--send-teams", action="store_true", help="post what is new to TEAMS_WEBHOOK_URL (.env)")
+    ap.add_argument("--lookback", type=float,
+                    help="report the last N hours of data: 0.25 = last 15 min, 1 = last hour, 24 = last day "
+                         "(default: since the previous --fetch run; the whole period in manual mode)")
     a = ap.parse_args()
     if bool(a.data) == bool(a.fetch):
         ap.error("give --data FOLDER or --fetch")
@@ -236,14 +253,14 @@ def main():
     if a.env not in cfg["environments"]:
         ap.error(f"unknown env {a.env}; add it to config/settings.yaml monitor.environments")
     folder = Path(a.data) if a.data else ROOT / "data" / "live" / a.env
-    since, until = a.since, a.until
+    since, until, scan_from = a.since, a.until, None
     if a.fetch:
-        since, until = fetch(a.env, folder, cfg)
+        since, until, scan_from = fetch(a.env, folder, cfg)
     report_path = None
     if a.report:
         report_path = ROOT / "reports" / f"monitor_{a.env}.html" if a.report == "auto" else Path(a.report)
         report_path.parent.mkdir(exist_ok=True)
-    run(folder, a.env, since, until, report_path, a.send_teams, live=a.fetch)
+    run(folder, a.env, since, until, report_path, a.send_teams, live=a.fetch, scan_from=scan_from, lookback=a.lookback)
 
 
 if __name__ == "__main__":

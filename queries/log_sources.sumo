@@ -1,0 +1,15 @@
+// Environment: {{env}} is replaced by prod (default), qa or dev; render with: python -m log_anomaly.query log_sources --env dev
+// Diagnostic, not used by the monitor: which application logs of each project reach Sumo, and how many of their lines
+// look like errors. A project or log file missing here is invisible to app_errors: its log has to be added to the
+// Sumo collector. Run for the last 24 hours.
+// Columns: project, logfile, _sourcecategory, lines, error_lines
+_sourceCategory={{env}}/*
+  !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs !_sourceCategory=*iislogs
+  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
+  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
+  !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
+| parse field=_sourcecategory "{{env}}/*/*" as project, rest
+| parse regex field=_sourcename "(?<logfile>[^/\\]+)$" nodrop
+| if(_raw matches /(?i)\b(error|critical|fatal|severe|exception|traceback)\b|\w(Error|Exception)\b/, 1, 0) as is_error
+| count as lines, sum(is_error) as error_lines by project, logfile, _sourcecategory
+| sort by project asc, lines desc

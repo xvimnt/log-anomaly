@@ -36,8 +36,9 @@ Before the first download, **run each query in the Sumo UI for 1 hour** and chec
 | `host_starts.sumo` | first/last 15-min slice with activity per host (a new host group = a deploy) | blue/green apps with `-BuildN` host names: alertmessage-api, alertmessage-cti, ... |
 | `app_restarts.sumo` | start-up lines per host (all hosts restarting all their workers together = a deploy; a single worker recycled is not) | apps without a build id: mmint (integration-mm-fa) |
 | `ci_errors.sumo` | ERROR lines by signature (message + PHP line), 15-min slices | PHP/CodeIgniter apps |
-| `app_errors.sumo` | ERROR/CRITICAL/FATAL lines by signature (log file + code file + message + line), 15-min slices | every other app log: integration-py, rabbitmq, mmint, apps-py, data-api, phi-service, stella-cai, notify, ... (new projects automatically) |
+| `app_errors.sumo` | error lines by signature (log file + code file + message + line), 15-min slices. Level from the line itself (Sumo's `_loglevel` mislabels WARNING lines and traceback frames); also lowercase levels (`[error]`, JSON `"level": "error"`), uncaught exceptions (`ValueError: …`, one message per traceback line as in rabbitmq) and app programs (python, gunicorn…) writing to `daemon.log` | every other app log: integration-py, rabbitmq, mmint, notify, cometd-listener, stella-cai, windows apps, … (new projects automatically) |
 | `http_errors.sumo` | HTTP 5xx responses by signature (site + status + method + path), 15-min slices | every Apache/Nginx site; catches broken endpoints of apps whose error log is not in Sumo (duchamp in dev only ships its access log) |
+| `log_sources.sumo` | diagnostic: application log files per project and how many lines look like errors | run it when a project's errors are not detected: a project or file missing here does not reach Sumo |
 
 **Environments.** `queries/*.sumo` are the source of truth and use `{{env}}` (default `prod`).
 `queries/qa/` and `queries/dev/` are generated copies, ready to paste in the Sumo UI:
@@ -66,6 +67,7 @@ src/log_anomaly/deploys.py        detect deploys from the logs (build ids, new h
 src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, increased, gone)
 src/log_anomaly/monitor.py        every-15-min run: deploys + errors + traffic model -> HTML report and Teams
 src/log_anomaly/query.py          print/generate queries per environment
+src/log_anomaly/run_query.py      run any query through the Sumo API and save the CSV (exploration)
 frontend/server.py, static/        web page: copy queries, drop exports, generate the report
 src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports (demo, score, monitor)
 data/sample/                      October sample used by the demo
@@ -151,9 +153,12 @@ Always writes `reports/score_alerts.csv`.
 .venv/bin/python frontend/server.py        # open http://localhost:8765
 ```
 1. Pick the environment (prod, qa, dev).
-2. Copy each query into Sumo Logic ("Last 2 days", Manual parse mode), Aggregates tab → Export CSV.
-3. Drag and drop the CSVs (any file name: each is recognized by its columns).
-4. Click **Generate report**: the report opens on the page (also saved as `reports/ui_<env>_<session>.html`).
+2. **Automatic** (needs `SUMO_ACCESS_ID` / `SUMO_ACCESS_KEY` in `.env`): pick how far back to report new errors
+   (15 min, 1 h, 6 h, 24 h, 2 days) and click **Generate report**. It downloads what is new from the Sumo API into
+   `data/live/<env>/` (the first time per environment: 8 days of history, a few minutes; then seconds) and shows the report.
+3. **Upload exports** (without API access): copy each query into Sumo Logic ("Last 2 days", Manual parse mode),
+   Aggregates tab → Export CSV, drag and drop the CSVs (any file name: each is recognized by its columns) and click
+   **Generate report**.
 
 Runs locally with the standard library only. Uploads are kept in `data/ui/` and removed after 2 days.
 
@@ -175,7 +180,13 @@ Live mode (needs the Sumo Access Key; to schedule every 15 min with cron / Event
 .venv/bin/python -m log_anomaly.monitor --env prod --fetch --report --send-teams
 ```
 `--fetch` downloads only what is new for each query into `data/live/<env>/` (keeps `monitor.history_days` = 8 days)
-and only scans the last hour, so each run is quick. `--send-teams` posts each problem once (remembered in
+and reports new errors since the previous run, so each run is quick (under a minute). `--lookback N` reports the last
+N hours of data instead: `0.25` = the last complete 15-min slice, `1` = the last hour, `24` = the last day. The window
+ends at the last complete 15-min slice (not "now"); everything before it is only used as the baseline (7 days).
+```bash
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 0.25 --report   # last 15 minutes
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 1 --report      # last hour
+``` `--send-teams` posts each problem once (remembered in
 `data/live/<env>/sent.json`).
 
 The report shows: summary tiles, a timeline per project (deploys, new errors, traffic alerts), every deploy with

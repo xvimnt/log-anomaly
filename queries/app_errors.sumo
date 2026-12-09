@@ -3,22 +3,37 @@
 // http_* and ci_errors.sumo): integration-py, rabbitmq, mmint (integration-mm-fa), apps-py, data-api,
 // phi-service, stella-cai, notify, ... New projects are picked up automatically.
 // Generic on purpose (each project has its own log format):
-//   level    Sumo's auto-detected _loglevel, else the first ERROR/CRITICAL/FATAL token in the line
-//   message  the text after the level token (first line only; escaped \n tracebacks, as in stella-cai, cut off)
+//   text     the line; for syslog files (daemon.log, user.log) only the message of app programs (python, gunicorn,
+//            uwsgi, celery, node, java, php): that is where systemd services without their own log file write
+//   level    the first level word in the line (DEBUG/INFO/WARNING/ERROR/CRITICAL/FATAL...); Sumo's _loglevel is not
+//            used because it marks WARNING lines and traceback frames as ERROR. Without one: a lowercase level form
+//            ([error], "error", level=error, error:) as RabbitMQ, JSON and libraries write it; else an uncaught
+//            exception line (ValueError: ..., urllib3.exceptions.SSLError: ...), also when each traceback line
+//            arrives as a separate message (rabbitmq)
+//   message  the text after the level word (first line only; escaped \n tracebacks cut off); the exception line when
+//            there is no level or the text is just "Traceback"
 //   file     "file.py:123" in the line (rabbitmq/workers), else the last frame of a traceback (File "...", line N)
 // Signature = log file name + code file + message, with ids replaced by N (numbers, hex, UUIDs, and words of 10+
 // characters mixing letters and digits, like Salesforce ids 0RM5tzD3eYAE); line number kept apart.
 // Production: runs every 15 min (deploy check). Manually: run over a few days and export the Aggregates tab.
 // Columns: _timeslice, slice, project, signature, line, hits, hosts
-_sourceCategory={{env}}/* ("ERROR" OR "CRITICAL" OR "FATAL")
+_sourceCategory={{env}}/* (error OR critical OR fatal OR severe OR exception OR traceback OR *Error OR *Exception)
   !_sourceCategory=*apachelogs !_sourceCategory=*nginxlogs !_sourceCategory=*cilogs !_sourceCategory=*iislogs
-  !_sourceCategory=*varlogs !_sourceCategory=*eventlog* !_sourceCategory=*EventLog*
-  !_sourceCategory=*securityLog* !_sourceCategory=*authLogs* !_sourceCategory=*authlogs*
-  !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
-| parse regex "(?<lvl>\bERROR\b|\bCRITICAL\b|\bFATAL\b)[\]:]*\s*(?<msg>[^\r\n]*)" nodrop
-| if(isBlank(_loglevel), lvl, toUpperCase(_loglevel)) as level
-| where level = "ERROR" or level = "CRITICAL" or level = "FATAL"
+  !_sourceCategory=*eventlog* !_sourceCategory=*EventLog* !_sourceCategory=*securityLog* !_sourceCategory=*authLogs*
+  !_sourceCategory=*authlogs* !_sourceCategory=*hostmetrics !_sourceCategory={{env}}/aws/* !_sourceCategory={{env}}/crowdstrike/*
+  (!_sourceCategory=*varlogs OR _sourceName=*daemon.log OR _sourceName=*user.log)
+| parse regex "^[A-Z][a-z]{2}\s+\d+\s+[\d:]+\s+\S+\s+(?<prog>[^\[:\s]+)(?:\[\d+\])?:\s?(?<sysmsg>.*)" nodrop
+| where !(_sourceCategory matches "*varlogs") or prog matches "python*" or prog matches "gunicorn*" or prog matches "uwsgi*"
+    or prog matches "celery*" or prog matches "node*" or prog matches "java*" or prog matches "php*"
+| if(isBlank(sysmsg), _raw, sysmsg) as text
+| parse regex field=text "(?<tok>\b(?:DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL|SEVERE)\b)[\]\"':,|\s]*(?<msg>[^\r\n]*)" nodrop
+| parse regex field=text "(?<lvl>(?i:\[(?:error|err|critical|crit|fatal)\]|\"(?:error|critical|fatal)\"|\blevel[=:]\s*\"?(?:error|critical|fatal)\b|\b(?:error|critical|fatal):))[\]\"':,]*\s*(?<msg2>[^\r\n]*)" nodrop
+| parse regex field=text "(?s)^(?:.*[\r\n])?[ \t]*(?<exc>(?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception)(?::[^\r\n]*)?)[ \t\r\n]*$" nodrop
+| if(!isBlank(tok), tok, if(!isBlank(lvl) or !isBlank(exc), "ERROR", "")) as level
+| where level = "ERROR" or level = "CRITICAL" or level = "FATAL" or level = "SEVERE"
+| if(!isBlank(tok), msg, if(!isBlank(lvl), msg2, exc)) as msg
 | replace(msg, /\\n.*/, "") as msg
+| if(isBlank(msg) or msg matches "Traceback*", if(isBlank(exc), msg, exc), msg) as msg
 | where !isBlank(msg)
 | parse regex field=msg "^(?:[\w.\-]+:)?(?<codefile>[\w./\-]+\.py):(?<line>\d+):\s*(?:pid: \d+ )?(?<rest_msg>.*)" nodrop
 | if(isBlank(rest_msg), msg, rest_msg) as msg
@@ -26,6 +41,7 @@ _sourceCategory={{env}}/* ("ERROR" OR "CRITICAL" OR "FATAL")
 | if(isBlank(codefile), tbfile, codefile) as codefile
 | if(isBlank(line), tbline, line) as line
 | parse regex field=_sourcename "(?<logfile>[^/\\]+)$" nodrop
+| if(isBlank(prog), logfile, concat(logfile, " ", prog)) as logfile
 | parse field=_sourcecategory "{{env}}/*/*" as project, rest
 | concat(logfile, " ", codefile, ": ", msg) as signature
 | replace(signature, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as signature

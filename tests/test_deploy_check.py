@@ -64,3 +64,10 @@ assert early["verdict"] == "skip"                                               
 short = check({"project": "api", "time": pd.Timestamp("2026-12-03 10:17")}, e, pd.Timedelta("15min"))
 assert "new error" in list(short["new"]["signature"]), short["new"]                 # 6 in the first 15 min >= NEW_MIN
 print("ok:", len(dep), "deploys detected | fail/ok/skip verdicts as expected")
+
+# overlapping coverage from several files counts once (8 files over the same 3 hours are still 3 hours of history)
+from log_anomaly.deploy_check import merge
+T = pd.Timestamp
+assert merge([(T("2026-12-01 10:00"), T("2026-12-01 13:00"))] * 8) == [(T("2026-12-01 10:00"), T("2026-12-01 13:00"))]
+assert len(merge([(T("2026-12-01 10:00"), T("2026-12-01 11:00")), (T("2026-12-01 12:00"), T("2026-12-01 13:00"))])) == 2
+print("ok: overlapping coverage merged")

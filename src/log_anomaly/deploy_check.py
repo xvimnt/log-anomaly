@@ -39,6 +39,17 @@ GONE_MIN = 20                      # usual hourly count for "stopped after the d
 OLD_COLUMNS = {"firma": "signature", "linea": "line", "veces": "hits"}   # exports made before the queries were translated
 
 
+def merge(intervals):
+    """Overlapping (start, end) ranges -> disjoint ones, so time covered by several files is counted once."""
+    out = []
+    for a, b in sorted(intervals):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
 def export_range(f, first, last, days=None):
     """Time range an export was run for, which the CSV does not record. End = when the file was saved (exports
     use a relative range such as "Last 2 days"), start = end - monitor.export_days. Never shorter than the rows."""
@@ -99,7 +110,7 @@ def check(deploy, errors, after_window=AFTER):
     hist = e[(e["t"] >= t - HISTORY) & (e["t"] < t.floor(SLICE))]
     after = e[(e["t"] >= start) & (e["t"] < start + after_window)]
     # only time actually covered by the exports counts (each project/query can have its own ranges and gaps)
-    cov = errors.attrs.get("coverage", {}).get(p) or [(e["t"].min(), e["t"].max() + SLICE)]
+    cov = merge(errors.attrs.get("coverage", {}).get(p) or [(e["t"].min(), e["t"].max() + SLICE)])
     hist_span = sum((max(pd.Timedelta(0), min(b, t.floor(SLICE)) - max(a, t - HISTORY)) for a, b in cov), pd.Timedelta(0))
     if not any(a <= start and start + after_window <= b for a, b in cov):
         return dict(verdict="skip", reason="the data does not cover the hour after the deploy")

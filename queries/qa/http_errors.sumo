@@ -4,9 +4,11 @@
 | parse regex "^\S+(?: \S+)? \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<path>[^\s?\"]*)[^\"]*\" (?<status>5\d\d) "
 | where !(path matches "/server-status*") and !(path matches "/nginx_status*") and !(path matches "/health*")
 | parse field=_sourcecategory "qa/*/*" as project, rest
+| if(rest matches "*nginxlogs", "nginx", "apache") as source_type
 | parse regex field=_sourcename "(?<site>[^/]+)$"
 | replace(site, /([_.-]?access)?([_.]log)?$/, "") as site
 | replace(site, /\d+/, "N") as site
+| if(isBlank(site), source_type, site) as site
 | replace(path, /[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/, "N") as path
 | replace(path, /\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}\b/, "N") as path
 | replace(path, /\d+/, "N") as path
