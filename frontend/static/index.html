@@ -46,6 +46,27 @@ header .product{padding-left:18px;border-left:1px solid var(--line);color:var(--
 .cta:hover{background:var(--indigo-dk)}
 .cta:disabled{background:#B9BCE0;box-shadow:none;cursor:not-allowed}
 .note{font-size:13.5px;color:var(--muted);flex:1}
+.status{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--navy);margin-left:auto}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--good);flex:none;position:relative}
+.dot.live::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--good);animation:pulse 2s ease-out infinite}
+.dot.busy{background:var(--indigo)}.dot.err{background:var(--critical)}.dot.idle{background:var(--nodata)}
+@keyframes pulse{from{opacity:.8;transform:scale(.6)}to{opacity:0;transform:scale(1.6)}}
+.pills button .spin{border-color:#ffffff66;border-top-color:#fff;width:12px;height:12px;margin:0 6px 0 0}
+.loading{margin-top:18px;border-radius:12px;background:var(--soft);padding:12px 16px;font-size:14px;color:var(--navy);display:flex;gap:10px;align-items:center}
+.loading[hidden]{display:none}
+.rangebar{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+.rangebar label{display:block;font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--lav);margin-bottom:8px}
+.range{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.range input{font:inherit;font-size:14px;color:var(--navy);border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:#fff}
+.range input:focus{outline:2px solid var(--indigo);outline-offset:-1px}
+.cta.small{padding:10px 18px;font-size:13px}
+[hidden]{display:none !important}
+.loading .spin{border-color:#5051DB55;border-top-color:var(--indigo);margin:0}
+.loading small{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#report.stale > *{opacity:.5;transition:opacity .2s}
+.livehead{display:flex;align-items:baseline;gap:28px;flex-wrap:wrap;margin-bottom:10px}
+.livehead .big{font-size:28px;font-weight:600;color:var(--navy);font-variant-numeric:tabular-nums;line-height:1.1}
+.livehead .lbl{font-size:12px;color:var(--muted)}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:10px}
 @keyframes s{to{transform:rotate(360deg)}}
 
@@ -74,6 +95,8 @@ section.block > h2{font-size:24px;display:flex;align-items:center;gap:12px;margi
 .badge{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:5px 12px;border-radius:60px;white-space:nowrap}
 .badge.fail{background:#FCE9E9;color:#A22424}.badge.ok{background:#E8F3E1;color:#2F6A16}
 .badge.scan{background:#ECEDFC;color:var(--indigo-dk)}.badge.traffic{background:#FFF4DC;color:#8A5A00}
+.badge.deploy{background:#FCE9E9;color:#A22424}
+.badges{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.badges .badge{margin-left:0}
 .badge.skip,.badge.pending{background:#F1F2F6;color:#555}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:26px;margin-top:14px;align-items:start}
 .ev{padding:9px 0;border-top:1px solid var(--line);font-size:14px}
@@ -123,28 +146,34 @@ footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-s
   <div class="panel">
     <div class="ctrl">
       <div><label>Environment</label><div class="pills" id="envs"></div></div>
-      <div><label>Report the last</label><div class="pills" id="hours">
-        <button data-h="0.25">15 min</button><button data-h="1">1 hour</button><button data-h="6">6 hours</button><button data-h="24">24 hours</button><button data-h="48">2 days</button></div></div>
+      <div class="status"><span class="dot idle" id="dot"></span><span id="status">Connecting…</span></div>
     </div>
-    <div class="actions"><div class="note" id="note"></div><button class="cta" id="go">Generate report</button></div>
+    <div class="rangebar" id="rangebar">
+      <label>Report for a date range <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">· New York time · up to 7 days</span></label>
+      <div class="range"><input type="datetime-local" id="from" step="900"><span class="muted">→</span><input type="datetime-local" id="to" step="900">
+        <button class="cta small" id="gen">Generate report</button><a class="ghost" id="tolive" href="/" style="text-decoration:none" hidden>← Back to live</a>
+        <span class="note" id="gen-note"></span></div>
+    </div>
+    <div class="loading" id="loading" hidden><span class="spin"></span><span id="loading-text"></span><small id="loading-step"></small></div>
   </div>
 </div>
 
 <div class="wrap" id="report">
   <div class="rhead">
     <div><div class="eyebrow" id="r-eyebrow"></div><h2 id="r-title"></h2><div class="muted" id="r-source" style="font-size:13.5px;margin-top:4px"></div></div>
-    <div class="links"><a class="ghost" id="r-html" target="_blank" style="text-decoration:none">HTML report ↗</a></div>
+    <div class="links"><a class="ghost" id="r-html" style="text-decoration:none" hidden>Download HTML ↓</a></div>
   </div>
   <div id="r-notes"></div>
 
+  <section class="block"><h2 id="h-live">Errors per minute</h2><div class="card" id="r-live"></div></section>
   <section class="block"><h2>Timeline</h2><div class="card" id="r-timeline"></div></section>
-  <section class="block"><h2>New errors outside deploys <span class="count" id="c-scan"></span></h2><div id="r-scan"></div></section>
+  <section class="block"><h2>Errors <span class="count" id="c-scan"></span></h2><div id="r-scan"></div></section>
   <section class="block"><h2>Abnormal traffic <span class="count" id="c-traffic"></span></h2><div id="r-traffic"></div></section>
   <details style="margin-top:30px"><summary>Run log</summary><pre id="log"></pre></details>
 </div>
 
 <div class="wrap" id="failbox" hidden style="padding-top:40px;padding-bottom:40px">
-  <div class="card"><h3 class="err">The report could not be generated</h3><p class="muted">See the run log below.</p><pre id="faillog"></pre></div>
+  <div class="card"><h3 class="err">The check could not run</h3><p class="muted">It is retried automatically. Run log:</p><pre id="faillog"></pre></div>
 </div>
 
 <footer><div class="wrap">Log Monitor · internal tool · data from Sumo Logic</div></footer>
@@ -154,58 +183,134 @@ footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-s
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NS = "http://www.w3.org/2000/svg";
-let cfg, env = "prod", hours = 1;
-
+let cfg, shown = null, wanted = "prod", lastUpdated = null, timer = null;
+// Three modes, same page:
+//   live    (default) the server checks the selected environment every minute; shown = environment on screen,
+//           wanted = environment selected (while it loads, the previous one stays on screen, dimmed)
+//   report  ?report=<id>: a date range generated by the server (log_anomaly.range_report), polled until ready
+//   saved   window.EMBED: the downloaded HTML file, with the report inside; no server needed
+const params = new URLSearchParams(location.search);
+const MODE = window.EMBED ? "saved" : params.get("report") ? "report" : "live";
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-
+// New York wall clock "YYYY-MM-DDTHH:MM" (Sumo slices and every time on the page are New York time)
+const nyNow = () => new Date().toLocaleString("sv-SE", {timeZone: "America/New_York"}).slice(0, 16).replace(" ", "T");
+const shiftDays = (s, n) => { const d = new Date(s + ":00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 16); };
 // ---------- controls ----------
 async function init() {
+  if (MODE === "saved") return initSaved();
   cfg = await api("/api/config");
   $("#envs").innerHTML = cfg.environments.map(e => `<button data-env="${e}">${e.toUpperCase()}</button>`).join("");
-  $("#envs").onclick = e => { if (e.target.dataset.env) setEnv(e.target.dataset.env); };
-  $("#hours").onclick = e => { if (e.target.dataset.h) setHours(+e.target.dataset.h); };
-  setHours(1);
-  updateNote();
-  // bookmarkable: ?env=prod&hours=1 preselects, &run=1 also generates the report
-  const u = new URLSearchParams(location.search);
-  if (u.get("hours") && $(`#hours [data-h="${u.get("hours")}"]`)) setHours(+u.get("hours"));
-  await setEnv(cfg.environments.includes(u.get("env")) ? u.get("env") : "prod");
-  if (u.get("run") && cfg.api) $("#go").click();
+  $("#envs").onclick = e => { const b = e.target.closest("button"); if (b) setEnv(b.dataset.env); };
+  const now = nyNow();
+  $("#from").value = params.get("start") || now.slice(0, 10) + "T00:00";
+  $("#to").value = params.get("end") || now;
+  $("#gen").onclick = () => generate(wanted);
+  if (!cfg.api) { setStatus("err", "Sumo Logic API keys missing: add SUMO_ACCESS_ID / SUMO_ACCESS_KEY to .env and restart."); return; }
+  if (MODE === "report") return initReport(params.get("report"));
+  setEnv(cfg.environments.includes(params.get("env")) ? params.get("env") : "prod");
 }
-
-function setHours(h) {
-  hours = h;
-  document.querySelectorAll("#hours button").forEach(b => b.classList.toggle("on", +b.dataset.h === h));
-  updateNote();
+function setEnv(e) {
+  if (MODE === "report") { generate(e); return; }       // same range, other environment
+  if (e === wanted && shown === e) return;
+  wanted = e;
+  history.replaceState(null, "", `?env=${e}`);
+  paintPills(shown !== e);
+  poll();
 }
-
-async function setEnv(e) {
-  env = e;
-  document.querySelectorAll("#envs button").forEach(b => b.classList.toggle("on", b.dataset.env === e));
-  updateNote();
+function paintPills(loading) {
+  document.querySelectorAll("#envs button").forEach(b => {
+    const on = b.dataset.env === wanted;
+    b.classList.toggle("on", on);
+    b.innerHTML = (on && loading ? '<span class="spin"></span>' : "") + b.dataset.env.toUpperCase();
+  });
 }
-
-function updateNote() {
-  if (!cfg) return;
-  $("#note").textContent = cfg.api ? "Pulls the latest logs from Sumo Logic. The first run per environment takes a few minutes."
-                                   : "Sumo Logic API keys missing: add SUMO_ACCESS_ID / SUMO_ACCESS_KEY to .env and restart.";
-  $("#go").disabled = !cfg.api;
+function setStatus(kind, text) {
+  $("#dot").className = "dot " + kind;
+  $("#status").textContent = text;
 }
-
-$("#go").onclick = async () => {
-  const b = $("#go");
-  b.disabled = true;
-  b.innerHTML = '<span class="spin"></span>Checking Sumo Logic…';
-  try { showResult(await api(`/api/live?env=${env}&hours=${hours}`, {method: "POST"})); }
-  catch (err) { alert(err.message); }
-  finally { b.textContent = "Generate report"; updateNote(); }
-};
-
+const clock = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+async function poll() {
+  clearTimeout(timer);
+  const env = wanted;
+  let r;
+  try { r = await api(`/api/live?env=${env}`); }
+  catch (err) { if (env === wanted) { setStatus("err", err.message); timer = setTimeout(poll, 5000); } return; }
+  if (env !== wanted) return;              // switched while this request was out: the newer poll wins
+  if (r.ready && (shown !== env || r.updated !== lastUpdated)) {
+    shown = env; lastUpdated = r.updated;
+    showResult(r);
+  }
+  const loading = shown !== env;
+  paintPills(loading);
+  $("#report").classList.toggle("stale", loading);
+  $("#loading").hidden = !loading;
+  if (loading) {
+    $("#loading-text").textContent = `Loading ${env.toUpperCase()}` +
+      (r.first_run ? ` (first check: downloads ${cfg.history_days} days of history, a few minutes)` : "") +
+      (shown ? ` · showing ${shown.toUpperCase()} until it is ready` : "…");
+    $("#loading-step").textContent = r.progress || (r.error ? `last attempt failed: ${r.error}` : "");
+    setStatus("busy", `Checking ${env.toUpperCase()}…`);
+    if (!shown && r.error && !r.busy) showFail(r.log);
+  } else if (r.error) {
+    setStatus("err", `Last check failed: ${r.error}. Retrying` + (r.next_in != null ? ` in ${r.next_in} s` : "…") +
+      ` Data from ${clock(r.updated)}.`);
+  } else {
+    setStatus(r.busy ? "busy live" : "live", `Live · updated ${clock(r.updated)} · ` +
+      (r.busy ? "checking now…" : `next check in ${r.next_in} s`));
+  }
+  timer = setTimeout(poll, loading || r.busy ? 2000 : 5000);
+}
+// ---------- reports of a date range ----------
+async function generate(env) {
+  const start = $("#from").value, end = $("#to").value, note = $("#gen-note");
+  note.className = "note"; note.textContent = "";
+  if (!start || !end) { note.textContent = "Pick both dates."; return; }
+  if (end <= start) { note.className = "note err"; note.textContent = "The end must be after the start."; return; }
+  if (end > shiftDays(start, 7)) { note.className = "note err"; note.textContent = "Up to 7 days per report."; return; }
+  let r;
+  try { r = await api(`/api/report?env=${env}&start=${start}&end=${end}`, {method: "POST"}); }
+  catch (err) { note.className = "note err"; note.textContent = err.message; return; }
+  const url = `/?report=${r.id}&env=${env}&start=${start}&end=${end}`;
+  if (MODE === "report") location.href = url;          // already a report tab: replace it
+  else window.open(url, "_blank");                     // from live: the live view keeps running in its tab
+}
+async function initReport(id) {
+  wanted = params.get("env") || "prod";
+  paintPills(true);
+  $("#tolive").hidden = false;
+  $("#gen").textContent = "Generate again";
+  document.title = `Report · ${wanted.toUpperCase()} · Log Monitor`;
+  let r;
+  try { r = await api(`/api/report?id=${encodeURIComponent(id)}`); }
+  catch (err) { setStatus("err", err.message); return; }
+  if (!r.done) {
+    $("#loading").hidden = false;
+    $("#loading-text").textContent = `Generating the ${wanted.toUpperCase()} report (${r.elapsed} s)`;
+    $("#loading-step").textContent = r.progress || "";
+    setStatus("busy", "Generating report…");
+    timer = setTimeout(() => initReport(id), 2000);
+    return;
+  }
+  $("#loading").hidden = true;
+  paintPills(false);
+  if (!r.ok) { setStatus("err", `The report failed: ${r.error}`); showFail(r.log); return; }
+  setStatus("idle", "Report · not live");
+  showResult({...r, download: `/report/${encodeURIComponent(id)}.html`});
+}
+function initSaved() {
+  const E = window.EMBED;
+  cfg = {traffic_envs: E.traffic_envs || ["prod"]};
+  $("#envs").innerHTML = `<button class="on">${esc(E.env.toUpperCase())}</button>`;
+  $("#rangebar").hidden = true;
+  setStatus("idle", `Saved report · generated ${E.generated}`);
+  document.title = `Report · ${E.env.toUpperCase()} · Log Monitor`;
+  showResult({data: E.data, log: ""});
+}
 // ---------- time helpers (server sends local wall-clock "YYYY-MM-DDTHH:MM") ----------
 const D = s => new Date(s);
 const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], DAY = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -380,6 +485,102 @@ function trafficChart(c) {
   return box;
 }
 
+// ---------- live chart: errors per minute, stacked by project ----------
+// Validated categorical order (dataviz default slots 1-5); "Other" is neutral gray. Colors stick to a project for
+// the life of the page (color follows the entity, not its rank), so a refresh never repaints a project.
+const SLOTS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"], OTHER = "#9AA3B5";
+const slotOf = {};   // env|project -> slot index
+function pickTop(env, totals) {
+  const ranked = Object.keys(totals).filter(p => totals[p] > 0).sort((a, b) => totals[b] - totals[a]).slice(0, SLOTS.length);
+  // free the slots of projects that left the top, keep the others where they are
+  for (const k of Object.keys(slotOf)) if (k.startsWith(env + "|") && !ranked.includes(k.slice(env.length + 1))) delete slotOf[k];
+  const used = new Set(Object.entries(slotOf).filter(([k]) => k.startsWith(env + "|")).map(([, v]) => v));
+  for (const p of ranked) {
+    if (slotOf[`${env}|${p}`] == null) { const free = SLOTS.findIndex((_, i) => !used.has(i)); slotOf[`${env}|${p}`] = free; used.add(free); }
+  }
+  return ranked.sort((a, b) => slotOf[`${env}|${a}`] - slotOf[`${env}|${b}`]);
+}
+const stepName = m => m === 1 ? "minute" : m < 60 ? `${m} minutes` : m === 60 ? "hour" : `${m / 60} hours`;
+function liveChart(box, live, env) {
+  const n = live.t.length, projects = Object.keys(live.series);
+  const totals = Object.fromEntries(projects.map(p => [p, live.series[p].reduce((a, b) => a + b, 0)]));
+  const top = pickTop(env, totals), rest = projects.filter(p => !top.includes(p));
+  const layers = top.map(p => ({name: p, color: SLOTS[slotOf[`${env}|${p}`]], v: live.series[p]}));
+  if (rest.some(p => totals[p] > 0)) layers.push({name: `Other (${rest.filter(p => totals[p] > 0).length})`, color: OTHER,
+    v: live.t.map((_, i) => rest.reduce((a, p) => a + live.series[p][i], 0))});
+  const tot = live.t.map((_, i) => layers.reduce((a, l) => a + l.v[i], 0));
+  const arriving = live.t.findIndex(t => t >= live.arriving_from), firm = arriving < 0 ? n : arriving;
+  const sum = (a, b) => tot.slice(a, b).reduce((x, y) => x + y, 0);
+  const step = live.step_minutes || 1, isLive = step === 1, stepMs = step * 6e4;
+  const active = projects.filter(p => totals[p] > 0).length;
+  const projStat = `<div><div class="big">${active}</div><div class="lbl">project${active === 1 ? "" : "s"} with errors</div></div>`;
+  if (isLive) {
+    const hour = sum(0, n), last5 = sum(Math.max(0, firm - 5), firm), prev = sum(Math.max(0, firm - 60), Math.max(0, firm - 5));
+    const perMin = prev / Math.max(1, Math.min(55, firm - 5));
+    box.innerHTML = `<div class="livehead">
+      <div><div class="big">${fmtN(hour)}</div><div class="lbl">errors in the last ${n} min</div></div>
+      <div><div class="big">${fmtN(last5)}</div><div class="lbl">in the last 5 complete minutes (usual ≈ ${fmtN(Math.round(perMin * 5))})</div></div>${projStat}</div>`;
+  } else {
+    const peak = tot.indexOf(Math.max(...tot, 0));
+    box.innerHTML = `<div class="livehead">
+      <div><div class="big">${fmtN(sum(0, n))}</div><div class="lbl">errors in the period</div></div>
+      <div><div class="big">${fmtN(tot[peak] || 0)}</div><div class="lbl">busiest ${stepName(step)}${tot[peak] ? ` (${full(live.t[peak])})` : ""}</div></div>${projStat}</div>`;
+  }
+
+  const w = 1120, L = 46, R = 12, T = 34, ph = 190, B = 24, h = T + ph + B, pw = w - L - R, bw = pw / n;
+  const ymax = niceMax(Math.max(...tot, 1) * 1.1), y = v => T + ph - v / ymax * ph;
+  const s = svg(w, h, `Errors per ${stepName(step)}, stacked by project`);
+  const spanDays = n * stepMs / 864e5, every = isLive ? 10 : Math.max(1, Math.ceil(n / 8));
+  for (let i = 0; i <= 2; i++) {
+    const v = ymax * i / 2;
+    el(s, "line", {x1: L, x2: w - R, y1: y(v), y2: y(v), stroke: "var(--grid)"});
+    el(s, "text", {x: L - 8, y: y(v) + 4, "text-anchor": "end"}, fmtN(v));
+  }
+  if (firm < n) {   // last minutes: logs still arriving in Sumo, their bars grow on the next checks
+    const xa = L + firm * bw;
+    el(s, "rect", {x: xa, y: T, width: w - R - xa, height: ph, fill: "var(--soft)"});
+    el(s, "text", {x: w - R, y: T + 12, "text-anchor": "end", style: "font-size:10.5px;fill:#6F7EDB;font-weight:600"}, "STILL ARRIVING");
+  }
+  live.t.forEach((t, i) => {
+    const x0 = L + i * bw, bwi = Math.max(bw - 2, 1), fade = i >= firm ? .45 : 1;
+    let acc = 0;
+    layers.forEach(l => {
+      const v = l.v[i];
+      if (!v) return;
+      const y1 = y(acc + v), y0 = y(acc);
+      el(s, "rect", {x: x0 + 1, y: y1, width: bwi, height: Math.max(y0 - y1 - (acc ? 2 : 0), 1), rx: 1.5, fill: l.color, "fill-opacity": fade});
+      acc += v;
+    });
+    const rows = layers.filter(l => l.v[i]).map(l => `<div><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${l.color};margin-right:6px"></i><b>${fmtN(l.v[i])}</b> ${esc(l.name)}</div>`).join("");
+    el(s, "rect", {x: x0, y: T - 24, width: bw, height: ph + 24, fill: "transparent", class: "col",
+      "data-tip": `<div class="tt">${full(t)}${isLive ? "" : `–${hm(new Date(D(t).getTime() + stepMs))}`}${i >= firm ? " · still arriving" : ""}</div><b>${fmtN(tot[i])}</b> errors${rows ? `<div style="margin-top:4px">${rows}</div>` : ""}`});
+    const d = D(t);
+    if (isLive ? d.getMinutes() % 10 === 0 : i % every === 0)
+      el(s, "text", {x: x0 + bw / 2, y: h - 5, "text-anchor": "middle"}, spanDays > 1 ? `${MON[d.getMonth()]} ${d.getDate()} ${hm(t)}` : hm(t));
+  });
+  // deploys and alerts of the window on a lane above the bars (shape + tooltip, same marks as the timeline)
+  const t0 = D(live.t[0]).getTime();
+  // live: every deploy and alert of the hour; reports: only deploys (alerts of a whole day would bury the bars,
+  // the timeline below lists them)
+  const marks = (live.events || []).filter(e => isLive || e.kind.startsWith("deploy"));
+  marks.forEach(e => {
+    const [col, kind, label] = KINDS[e.kind] || ["#9AA3B5", "circle", e.kind];
+    const cx = L + Math.max(0, (D(e.time).getTime() - t0) / stepMs) * bw + bw / 2;
+    const g = el(s, "g", {"data-tip": `<div class="tt">${esc(label)}</div><b>${esc(e.project)}</b> · ${full(e.time)}<br>${esc(e.text)}`});
+    el(g, "line", {x1: cx, x2: cx, y1: T - 8, y2: T + ph, stroke: col, "stroke-width": 1.5, "stroke-dasharray": "3 3", "stroke-opacity": .7});
+    el(g, "circle", {cx, cy: T - 16, r: 12, fill: "transparent"});
+    shape(g, kind, cx, T - 16, 6, col);
+  });
+  box.appendChild(s);
+  box.insertAdjacentHTML("beforeend", `<div class="legend" style="margin-top:8px">${layers.map(l => `<span><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join("")}
+    ${[...new Set(marks.map(e => e.kind))].map(k => KINDS[k] ? `<span>${swatch(KINDS[k][1], KINDS[k][0])}${KINDS[k][2]}</span>` : "").join("")}</div>`);
+  // table view: every project, not only the 5 with a color
+  const last5p = p => live.series[p].slice(Math.max(0, firm - 5), firm).reduce((a, b) => a + b, 0);
+  const listed = projects.filter(p => totals[p] > 0).sort((a, b) => totals[b] - totals[a]);
+  if (listed.length) box.insertAdjacentHTML("beforeend", `<details><summary>Per project (${listed.length})</summary>
+    <table><tr><th>Project</th><th class="num">Last ${n} min</th><th class="num">Last 5 complete min</th></tr>
+    ${listed.map(p => `<tr><td>${esc(p)}</td><td class="num">${fmtN(totals[p])}</td><td class="num">${fmtN(last5p(p))}</td></tr>`).join("")}</table></details>`);
+}
 // ---------- report ----------
 function evidence(ev) {
   if (!ev) return "";
@@ -404,21 +605,48 @@ const empty = (txt, neutral) => `<div class="empty${neutral ? " neutral" : ""}">
 
 function renderReport(d, r) {
   const m = d.meta, s = d.summary;
-  $("#r-eyebrow").textContent = `${m.env.toUpperCase()} · report`;
-  $("#r-title").innerHTML = `${esc(m.period)}${s.failed + s.findings + s.traffic ? "" : " <em>· all clear</em>"}`;
+  const chart = d.live || d.volume;
+  $("#r-eyebrow").textContent = d.live ? `${m.env.toUpperCase()} · live · last ${d.live.t.length} minutes`
+                                       : `${m.env.toUpperCase()} · report · New York time`;
+  $("#h-live").textContent = `Errors per ${stepName(chart.step_minutes || 1)}`;
+  if (chart.t.length) liveChart($("#r-live"), chart, m.env);
+  const rg = m.range, endsSameDay = rg && rg.start.slice(0, 10) === rg.end.slice(0, 10);
+  const period = d.live ? `${day(d.live.t[0])} ${hm(d.live.t[0])} – ${hm(d.live.t[d.live.t.length - 1])}`
+               : rg ? `${full(rg.start)} – ${endsSameDay ? hm(rg.end) : full(rg.end)}` : m.period;
+  $("#r-title").innerHTML = `${esc(period)}${s.failed + s.findings + s.traffic ? "" : " <em>· all clear</em>"}`;
   $("#r-source").textContent = m.source.split(" Inputs:")[0];
-  $("#r-html").href = r.report || "#"; $("#r-html").hidden = !r.report;
+  $("#r-html").hidden = !r.download; if (r.download) $("#r-html").href = r.download;
   $("#r-notes").innerHTML = m.notes.length ? `<div class="warnbox"><b>⚠ Check before reading</b><ul>${m.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "";
 
   timelineChart($("#r-timeline"), d.events, m.start, m.end);
 
-  $("#c-scan").textContent = s.findings;
-  const rs = $("#r-scan"); rs.innerHTML = d.findings.length ? "" : empty("No new errors outside deploys.");
-  d.findings.forEach(x => rs.appendChild(card(esc(x.project), `since ${full(x.time)} · no deploy in the hour before`,
-    `<span class="badge scan">▲ New errors</span>`, evidence(x.evidence), [errorChart(x.errors, "First seen")])));
+  // one list of errors, newest first: new errors after a deploy (vs the 7 days before it) and new errors with no
+  // deploy in the hour before; the deploy ones carry a "New deploy" badge
+  const failed = d.deploys.filter(x => x.verdict === "fail");
+  const items = [
+    ...failed.map(x => ({time: x.time, node: card(esc(x.project),
+      `since ${full(x.time)} · deploy ${esc(x.builds)}${x.signal ? ` (seen as ${esc(x.signal)})` : ""}`,
+      `<div class="badges"><span class="badge deploy">◆ New deploy</span>${x.evidence.new.length ? '<span class="badge scan">▲ New errors</span>' : ""}</div>`,
+      evidence(x.evidence), [errorChart(x.errors, "Deploy"), x.traffic ? trafficChart(x.traffic) : null])})),
+    ...d.findings.map(x => ({time: x.time, node: card(esc(x.project), `since ${full(x.time)} · no deploy in the hour before`,
+      `<span class="badge scan">▲ New errors</span>`, evidence(x.evidence), [errorChart(x.errors, "First seen")])})),
+  ].sort((a, b) => b.time.localeCompare(a.time));
+  const nErr = failed.length + s.findings, cs = $("#c-scan");
+  cs.textContent = nErr; cs.classList.toggle("bad", failed.length > 0);
+  const rs = $("#r-scan"); rs.innerHTML = items.length ? "" : empty("No new errors.");
+  items.forEach(x => rs.appendChild(x.node));
   if (d.more_findings.length) rs.insertAdjacentHTML("beforeend", `<details><summary>${d.more_findings.length} more (fewer occurrences)</summary>
     <div class="card tablecard"><table><tr><th>Since</th><th>Project</th><th class="num">Hits</th><th>Main error</th></tr>
     ${d.more_findings.map(x => `<tr><td style="white-space:nowrap">${full(x.time)}</td><td>${esc(x.project)}</td><td class="num">${fmtN(x.hits)}</td><td class="sig">${esc(x.text)}</td></tr>`).join("")}
+    </table></div></details>`);
+  // deploys without new errors stay reachable, folded
+  const VERDICT = {ok: ["ok", "● OK"], pending: ["pending", "◌ Checking"], skip: ["skip", "– Not checked"]};
+  const rest = d.deploys.filter(x => x.verdict !== "fail");
+  if (rest.length) rs.insertAdjacentHTML("beforeend", `<details><summary>${rest.length} deploy${rest.length > 1 ? "s" : ""} without new errors</summary>
+    <div class="card tablecard"><table><tr><th>When</th><th>Project</th><th>Build</th><th>Result</th><th>Detail</th></tr>
+    ${rest.map(x => { const [k, l] = VERDICT[x.verdict] || ["skip", esc(x.verdict)];
+      return `<tr><td style="white-space:nowrap">${full(x.time)}</td><td>${esc(x.project)}</td><td class="sig">${esc(x.builds)}</td>
+      <td><span class="badge ${k}" style="margin:0">${l}</span></td><td class="muted">${esc(x.verdict === "ok" ? "no new or increased errors" : x.summary)}</td></tr>`; }).join("")}
     </table></div></details>`);
 
   $("#c-traffic").textContent = s.traffic;
@@ -434,16 +662,13 @@ function renderReport(d, r) {
 
 function showResult(r) {
   $("#log").textContent = r.log;
-  if (r.ok && r.data) {
-    $("#failbox").hidden = true;
-    $("#report").style.display = "block";
-    renderReport(r.data, r);
-    $("#report").scrollIntoView({behavior: "smooth"});
-  } else {
-    $("#report").style.display = "none";
-    $("#failbox").hidden = false; $("#faillog").textContent = r.log;
-    $("#failbox").scrollIntoView({behavior: "smooth"});
-  }
+  $("#failbox").hidden = true;
+  $("#report").style.display = "block";
+  renderReport(r.data, r);
+}
+function showFail(log) {
+  $("#report").style.display = "none";
+  $("#failbox").hidden = false; $("#faillog").textContent = log;
 }
 
 init();

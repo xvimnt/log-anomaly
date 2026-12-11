@@ -68,8 +68,8 @@ src/log_anomaly/deploy_check.py   compare errors before/after each deploy (new, 
 src/log_anomaly/monitor.py        every-15-min run: deploys + errors + traffic model -> HTML report and Teams
 src/log_anomaly/query.py          print/generate queries per environment
 src/log_anomaly/run_query.py      run any query through the Sumo API and save the CSV (exploration)
-frontend/server.py, static/        web page: pick environment and window, generate the report (Sumo API)
-src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports (demo, score, monitor)
+frontend/server.py, static/        live web page: checks the selected environment every minute (Sumo API)
+src/log_anomaly/demo.py, report.py  demo pipeline and HTML reports of the traffic model (demo, score)
 src/log_anomaly/payload.py        monitor result as JSON for the web page (which draws its own charts)
 data/sample/                      October sample used by the demo
 data/experiment/                  exports for experiments (e.g. fault injection)
@@ -148,38 +148,54 @@ Scores any Aggregates-tab export of the queries in `queries/` with a model train
 
 Always writes `reports/score_alerts.csv`.
 
-### Web page (easiest)
+### Web page (live)
 
 ```bash
 .venv/bin/python frontend/server.py        # open http://localhost:8765
 ```
-Needs `SUMO_ACCESS_ID` / `SUMO_ACCESS_KEY` in `.env`. Pick the environment (prod, qa, dev) and how far back to report
-(15 min, 1 h, 6 h, 24 h, 2 days), then click **Generate report**. It downloads what is new from the Sumo API into
-`data/live/<env>/` (the first time per environment: 8 days of history, a few minutes; then seconds).
+Needs `SUMO_ACCESS_ID` / `SUMO_ACCESS_KEY` in `.env`. Live monitoring of the selected environment (prod, qa, dev):
+while the page is open, the server checks it every `live.every_seconds` (60 s by default, `config/settings.yaml`) and
+the page redraws by itself. Errors per minute for the last hour (stacked by project, last ~3 minutes marked as still
+arriving because logs reach Sumo a few minutes late), deploys and new errors on top, then the timeline, new errors
+outside deploys and abnormal traffic of the last hour.
 
-The report is drawn on the page itself (Affiliated styling, own charts): a timeline, new errors outside deploys
-(flagged errors per 15 min) and abnormal traffic (against the model's normal range). The classic HTML report is still
-written and linked as **HTML report ↗**.
-Bookmarkable: `http://localhost:8765/?env=prod&hours=1&run=1` opens with prod / last hour and generates right away.
+Switching environment shows a loading state and keeps the current one on screen until the new one is ready. The first
+check of an environment downloads 8 days of history (a few minutes); then each check takes ~10-20 s.
+
+The Sumo API key is shared with the team, so the page is light on it: only the environment selected in an open page
+is checked (others stop 30 s after no page asks for them), one search at a time, 3 error searches per check (run per
+minute; their 15-min rows are built from the same results) and the deploy searches every 5 min: about 15-20 API calls
+a minute, ~6-8% of the key's 4 requests/second. After a failure (e.g. rate limit) the next check waits 2x, 4x... up
+to 10 min. Several pages on the same environment share one check. Bookmarkable: `http://localhost:8765/?env=qa`.
+
+**Reports of a date range.** Pick *from* / *to* (New York time, up to 7 days) under the environment and click
+**Generate report**: a new tab shows the same page for that range (errors per 15 min or per hour, timeline, errors with
+the **New deploy** badge, traffic). **Download HTML ↓** saves it as one file that opens without the server, to share.
+Errors are compared with the 7 days before, so a report needs [start - 7 days, end + 1 h]:
+- inside what the live view already keeps (`data/live/<env>/`, ~8 days): no Sumo search, ~40 s per day of range;
+- older: downloaded once into `data/reports/<env>/` (one search per query and day, one at a time: ~5 min for a
+  one-day report) and reused by later reports. One report is generated at a time.
+
+Same from the command line: `python -m log_anomaly.range_report --env prod --start 2026-12-10T00:00 --end 2026-12-11T00:00 --out r.json`.
 
 Runs locally with the standard library only.
 
 ### 4. Monitor (the every-15-min run)
 
 One command does everything: detects deploys, checks the hour after each one, finds new errors outside deploys,
-runs the traffic model (prod only), writes an HTML report and posts to Teams.
+runs the traffic model (prod only), prints what it found and posts to Teams. To see it as a report, use the web
+page (live, or a date range).
 
 Manual mode (exports from the Sumo UI, see the table in step 5 below; add `http_counts*.csv` for traffic):
 ```bash
-.venv/bin/python -m log_anomaly.monitor --env prod --data data/experiment --report
-# -> reports/monitor_prod.html
-.venv/bin/python -m log_anomaly.monitor --env dev --data data/dev --report
+.venv/bin/python -m log_anomaly.monitor --env prod --data data/experiment
+.venv/bin/python -m log_anomaly.monitor --env dev --data data/dev
 ```
 Run the queries in Sumo for **"Last 2 days"** (`monitor.export_days`). The range each export covers is taken from
 when the file was saved (copy files with `cp -p` / `mv` so that time is kept); `--since` / `--until` override it.
 Live mode (needs the Sumo Access Key; to schedule every 15 min with cron / EventBridge):
 ```bash
-.venv/bin/python -m log_anomaly.monitor --env prod --fetch --report --send-teams
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --send-teams
 ```
 `--fetch` downloads only what is new for each query into `data/live/<env>/` (keeps `monitor.history_days` = 8 days)
 and reports new errors since the previous run, so each run is quick (under a minute). `--lookback N` reports the last
@@ -188,14 +204,12 @@ downloads the slice in progress (and the one that just ended, since logs reach S
 15-minute report includes errors from a minute ago; its counts fill in on the next runs. The window takes whole
 15-min slices (at 12:01 "last 15 minutes" = 11:45–12:01); everything before it is only the baseline (7 days).
 ```bash
-.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 0.25 --report   # last 15 minutes
-.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 1 --report      # last hour
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 0.25   # last 15 minutes
+.venv/bin/python -m log_anomaly.monitor --env prod --fetch --lookback 1      # last hour
 ``` `--send-teams` posts each problem once (remembered in
 `data/live/<env>/sent.json`).
 
-The report shows: summary tiles, a timeline per project (deploys, new errors, traffic alerts), every deploy with
-problems (new/increased errors with a 15-min chart), new errors outside deploys, traffic alerts from the model, and
-the list of checked deploys (those without enough data are collapsed at the end).
+Deploy verdicts (the web page shows deploys with problems under Errors with a **New deploy** badge, the others folded):
 
 | Verdict | Meaning |
 |---|---|

@@ -66,6 +66,23 @@ def _evidence(r, short):
                         for _, x in tr.head(4).iterrows()]}
 
 
+def volume_series(errors, start, end, events=()):
+    """Errors per step and project over [start, end), for the report chart (same shape as live_series). The step
+    keeps the chart readable: 15 min up to 2 days, 1 hour up to 14 days, 6 hours beyond."""
+    start, end = _local(start), _local(end)
+    span = end - start
+    step = pd.Timedelta("15min") if span <= pd.Timedelta("2D") else pd.Timedelta("1h") if span <= pd.Timedelta("14D") else pd.Timedelta("6h")
+    grid = pd.date_range(start.floor(step), end, freq=step, inclusive="left")
+    series = {}
+    if errors is not None and len(errors) and len(grid):
+        e = errors[(errors["t"] >= grid[0]) & (errors["t"] < end)].copy()
+        e["t"] = e["t"].dt.floor(step)
+        wide = e.pivot_table(index="t", columns="project", values="hits", aggfunc="sum").reindex(grid, fill_value=0).fillna(0)
+        series = {str(p): [int(v) for v in wide[p]] for p in wide.columns}
+    return {"t": [_t(t) for t in grid], "series": series, "step_minutes": int(step / pd.Timedelta("1min")),
+            "arriving_from": None, "events": [e for e in events if e["time"] and _t(start) <= e["time"] < _t(end)]}
+
+
 def build(*, meta, deploys, findings, traffic_alerts, scored, errors, errors_short):
     """Same inputs as report.build_monitor -> dict ready for json.dumps."""
     short = errors_short
@@ -116,4 +133,23 @@ def build(*, meta, deploys, findings, traffic_alerts, scored, errors, errors_sho
                         traffic=len(traffic_alerts)),
         "events": events, "deploys": out_deploys, "findings": out_findings, "more_findings": more,
         "traffic": out_traffic,
+        "volume": volume_series(errors, meta["start"], meta["end"], events),
     }
+
+
+INGEST_LAG_MINUTES = 3   # logs reach Sumo 1-3 min late: the last minutes are still filling in
+
+
+def live_series(minute_errors, data, window_minutes=60, tz="America/New_York"):
+    """Errors per minute and project over the last window_minutes, for the live chart of the web page.
+    minute_errors: DataFrame t (local, naive), project, hits (monitor.minute_errors). The minute in progress is
+    included; the last INGEST_LAG_MINUTES are flagged because their counts still grow on the next checks."""
+    end = pd.Timestamp.now(tz=tz).tz_localize(None).floor("1min")
+    grid = pd.date_range(end - pd.Timedelta(minutes=window_minutes - 1), end, freq="1min")
+    d = minute_errors[(minute_errors["t"] >= grid[0]) & (minute_errors["t"] <= end)]
+    wide = d.pivot_table(index="t", columns="project", values="hits", aggfunc="sum").reindex(grid, fill_value=0).fillna(0)
+    series = {str(p): [int(v) for v in wide[p]] for p in wide.columns}
+    events = [e for e in data.get("events", []) if e["time"] and e["time"] >= _t(grid[0] - pd.Timedelta("15min"))]
+    return {"t": [_t(t) for t in grid], "series": series,
+            "arriving_from": _t(end - pd.Timedelta(minutes=INGEST_LAG_MINUTES - 1)), "step_minutes": 1,
+            "events": events, "now": f"{pd.Timestamp.now(tz=tz):%Y-%m-%dT%H:%M:%S}"}

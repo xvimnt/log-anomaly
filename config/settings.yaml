@@ -49,3 +49,13 @@ monitor:
     app_errors:    {file: queries/app_errors.sumo,    pattern: "app_errors*.csv"}
     http_errors:   {file: queries/http_errors.sumo,   pattern: "http_errors*.csv"}
     http_counts:   {file: queries/http_counts.sumo,   pattern: "http_counts*.csv"}
+
+# Live view of the web page (frontend/server.py). Only the environment selected in an open page is polled, one
+# search at a time. The Sumo API key is shared with the team: keep these intervals generous
+# (per tick: 3 error searches; deploy searches every deploy_every_minutes; about 20 API calls a minute in total).
+live:
+  every_seconds: 60          # one check of the selected environment; lower it (30, 15) only if the key is not shared
+  deploy_every_minutes: 5    # deploy detection searches (deploy_builds, host_starts, app_restarts)
+  window_minutes: 60         # what the page shows: errors per minute and findings of the last hour
+  poll_seconds: 3            # wait between "is the search done?" calls
+  viewer_timeout_seconds: 30 # an environment stops being polled this long after no open page asks for it

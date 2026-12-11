@@ -4,10 +4,10 @@
   2. check each deploy: errors in the hour after vs. the previous 7 days, plus traffic      -> deploy_check.py
   3. new errors outside deploys (scan of every 15-min slice)                               -> deploy_check.find
   4. traffic anomalies (5xx/4xx rate, volume) with the trained model, prod only            -> model.py
-  5. HTML report, and Teams messages for what is new since the last run
+  5. Teams messages for what is new since the last run (the web page, frontend/, shows the same as a report)
 
 From files (manual UI exports of the queries; names as in config/settings.yaml monitor.queries):
-  python -m log_anomaly.monitor --data data/experiment --env prod --report
+  python -m log_anomaly.monitor --data data/experiment --env prod
   (the range each export covers is taken from when the file was saved and monitor.export_days; --since/--until
   override it)
 
@@ -46,21 +46,57 @@ def _read(paths):
 
 # --- live download ---------------------------------------------------------------------------------------------
 
-def fetch(env, folder, cfg):
-    """Download what is new for each query (first run: history_days) into <query>_<start>.csv files, plus the slices
-    that are still changing into <query>_recent.csv, rewritten on every run:
-      settled  15-min slices that ended at least 15 min ago are downloaded once (logs reach Sumo a few minutes late,
-               so the slice that just ended is downloaded again as part of the recent file)
-      recent   from there to now, including the slice in progress, so a report of the last 15 minutes sees errors
-               that happened a minute ago (its counts grow on the next runs)
-    Returns (since, until, previous run's end) as local times; until is the end of the slice in progress."""
+MINUTE_QUERIES = ("ci_errors", "app_errors", "http_errors")   # also fetched per minute for the live chart
+
+
+def sumo_client(poll_seconds=None):
     from log_anomaly.sumo import SumoClient
     load_env()
     if not os.environ.get("SUMO_ACCESS_ID") or not os.environ.get("SUMO_ACCESS_KEY"):
         sys.exit("Missing SUMO_ACCESS_ID / SUMO_ACCESS_KEY (environment variables or .env)")
     s = load_settings()["sumo"]
-    client = SumoClient(os.environ.get("SUMO_API_ENDPOINT") or s["api_endpoint"], os.environ["SUMO_ACCESS_ID"],
-                        os.environ["SUMO_ACCESS_KEY"], s["poll_seconds"], s["job_timeout_minutes"])
+    return SumoClient(os.environ.get("SUMO_API_ENDPOINT") or s["api_endpoint"], os.environ["SUMO_ACCESS_ID"],
+                      os.environ["SUMO_ACCESS_KEY"], poll_seconds or s["poll_seconds"], s["job_timeout_minutes"])
+
+
+def _write(df, path):
+    """Write a CSV atomically (another process may be reading the folder); empty = checked, nothing found."""
+    tmp = path.with_name(path.name + ".tmp")
+    if len(df):
+        df.to_csv(tmp, index=False)
+    else:
+        tmp.write_text("")
+    tmp.replace(path)
+
+
+def _to_slices(df, start):
+    """Per-minute error rows -> the 15-min rows the analysis reads, from start on. hosts is the max of the minutes
+    (count_distinct cannot be added up; a lower bound of the real value)."""
+    df = df[df["_timeslice"] >= start].copy()
+    if not len(df):
+        return df
+    df["hits"] = pd.to_numeric(df["hits"])
+    df["hosts"] = pd.to_numeric(df["hosts"])
+    df["_timeslice"] = df["_timeslice"].dt.floor("15min")
+    keys = [c for c in df.columns if c not in ("hits", "hosts", "slice")]
+    df = df.fillna({k: "" for k in keys}).groupby(keys, as_index=False).agg(hits=("hits", "sum"), hosts=("hosts", "max"))
+    df["slice"] = df["_timeslice"].dt.tz_convert(LOCAL_TZ).dt.strftime("%Y-%m-%d %H:%M")
+    return df
+
+
+def fetch(env, folder, cfg, client=None, recent=None, minute_minutes=0):
+    """Download what is new for each query (first run: history_days) into <query>_<start>.csv files, plus the slices
+    that are still changing into <query>_recent.csv:
+      settled  15-min slices that ended at least 15 min ago are downloaded once (logs reach Sumo a few minutes late,
+               so the slice that just ended is downloaded again as part of the recent file)
+      recent   from there to now, including the slice in progress, so a report of the last 15 minutes sees errors
+               that happened a minute ago (its counts grow on the next runs)
+    recent: names of the queries whose recent file is refreshed (None = all). The others keep theirs unless new
+            settled slices were downloaded for them (then the old recent file would overlap and is refreshed too).
+    minute_minutes: > 0 = the error queries run per minute over that many minutes for the live chart
+            (minute/<query>.csv); their recent file is built from the same rows, so it costs no extra search.
+    Returns (since, until, previous run's end) as local times; until is the end of the slice in progress."""
+    client = client or sumo_client()
     folder.mkdir(parents=True, exist_ok=True)
     state_f = folder / "state.json"
     state = json.loads(state_f.read_text()) if state_f.exists() else {}
@@ -69,32 +105,39 @@ def fetch(env, folder, cfg):
     settled = now.floor("15min") - pd.Timedelta("15min")
     first = settled - pd.Timedelta(days=cfg["history_days"])
 
-    def get(text, a, b):
+    def get(text, a, b, local=True):
         df = client.run_aggregate(text, a.to_pydatetime(), b.to_pydatetime(), "UTC")
-        if len(df) and "_timeslice" in df and pd.api.types.is_datetime64_any_dtype(df["_timeslice"]):
-            # same format as the UI exports, so files from both sources are read the same way
-            df["_timeslice"] = df["_timeslice"].dt.tz_convert(LOCAL_TZ).dt.strftime("%m/%d/%Y %H:%M:%S.000 %z")
+        if local:
+            df = _local_slices(df)
         return df
 
     for name, q in cfg["queries"].items():
         text = load_query(q["file"], env_prefix(env))
         cur = max(pd.Timestamp(state[name]) if name in state else first, first)
         stem = q["pattern"].replace("*.csv", "")
+        downloaded = cur < settled
         while cur < settled:
             nxt = min(cur + pd.Timedelta("1D"), settled)     # first run: one day per search job
             df = get(text, cur, nxt)
             if len(df):
-                df.to_csv(folder / f"{stem}_{cur:%Y%m%d%H%M}.csv", index=False)
+                _write(df, folder / f"{stem}_{cur:%Y%m%d%H%M}.csv")
             print(f"  {name} {cur:%m-%d %H:%M} -> {nxt:%m-%d %H:%M} UTC: {len(df)} rows")
             cur = nxt
             state[name] = str(cur)
             state_f.write_text(json.dumps(state, indent=1))
-        recent = folder / f"{stem}_recent.csv"
-        recent.unlink(missing_ok=True)
-        if name != "http_counts":   # the traffic model needs complete 5-min slices: a slice in progress looks like a drop
-            df = get(text, cur, now)
-            if len(df):
-                df.to_csv(recent, index=False)
+        recent_f = folder / f"{stem}_recent.csv"
+        if name == "http_counts":   # the traffic model needs complete 5-min slices: a slice in progress looks like a drop
+            recent_f.unlink(missing_ok=True)
+        elif minute_minutes and name in MINUTE_QUERIES:
+            lo = min(cur, (now - pd.Timedelta(minutes=minute_minutes)).floor("15min"))
+            df = get(text.replace("timeslice 15m", "timeslice 1m"), lo, now, local=False)
+            (folder / "minute").mkdir(exist_ok=True)
+            _write(df, folder / "minute" / f"{name}.csv")
+            df = _local_slices(_to_slices(df, cur)) if len(df) else df
+            _write(df, recent_f)
+            print(f"  {name} {lo:%H:%M} -> {now:%H:%M} UTC (per minute): {len(df)} rows from {cur:%H:%M}")
+        elif recent is None or name in recent or downloaded or not recent_f.exists():
+            _write(get(text, cur, now), recent_f)
             print(f"  {name} {cur:%m-%d %H:%M} -> {now:%m-%d %H:%M} UTC (recent): {len(df)} rows")
         for f in folder.glob(f"{stem}_2*.csv"):          # drop what is older than the history kept
             if pd.Timestamp(f.stem.rsplit("_", 1)[1], tz="UTC") < first - pd.Timedelta("1D"):
@@ -103,8 +146,73 @@ def fetch(env, folder, cfg):
     state["since"] = local(first)
     state["until"] = local(now.ceil("15min") if now != now.floor("15min") else now)
     state["scanned_until"] = local(now.floor("15min"))   # the slice in progress is scanned again next time
+    state["fetched_at"] = local(now)
     state_f.write_text(json.dumps(state, indent=1))
     return state["since"], state["until"], previous
+
+
+def coverage(folder):
+    """(since, until) local naive times the live folder holds complete data for, or None."""
+    f = Path(folder) / "state.json"
+    if not f.exists():
+        return None
+    st = json.loads(f.read_text())
+    if "since" not in st or "fetched_at" not in st:
+        return None
+    return pd.Timestamp(st["since"]), pd.Timestamp(st["fetched_at"])
+
+
+def fetch_range(env, folder, start, end, cfg, client=None):
+    """Download every monitor query for [start, end) (local naive times) into folder, one search per query and
+    whole UTC day: <query>_<YYYYMMDD>.csv. Complete days are kept and reused by later reports; today is saved as
+    <query>_<YYYYMMDD>_partial.csv and downloaded again each time (whole days only, so files never overlap)."""
+    client = client or sumo_client()
+    folder.mkdir(parents=True, exist_ok=True)
+    now = pd.Timestamp.now(tz="UTC").floor("1min")
+    a = pd.Timestamp(start).tz_localize(LOCAL_TZ).tz_convert("UTC").floor("1D")
+    b = min(pd.Timestamp(end).tz_localize(LOCAL_TZ).tz_convert("UTC"), now)
+    days = list(pd.date_range(a, b, freq="1D", inclusive="left")) or [a]
+    total, n = len(days) * len(cfg["queries"]), 0
+    for name, q in cfg["queries"].items():
+        text = load_query(q["file"], env_prefix(env))
+        stem = q["pattern"].replace("*.csv", "")
+        for day in days:
+            n += 1
+            full, partial = folder / f"{stem}_{day:%Y%m%d}.csv", folder / f"{stem}_{day:%Y%m%d}_partial.csv"
+            stop = min(day + pd.Timedelta("1D"), now)
+            done = full.exists()
+            if not done:
+                df = _local_slices(client.run_aggregate(text, day.to_pydatetime(), stop.to_pydatetime(), "UTC"))
+                if stop == day + pd.Timedelta("1D"):
+                    _write(df, full)
+                    partial.unlink(missing_ok=True)
+                else:
+                    _write(df, partial)
+            print(f"  [{n}/{total}] {name} {day:%b %d} UTC" + (" (already downloaded)" if done else ""))
+
+
+def _local_slices(df):
+    """API rows -> same _timeslice format as the UI exports, so files from both sources are read the same way."""
+    if len(df) and "_timeslice" in df and pd.api.types.is_datetime64_any_dtype(df["_timeslice"]):
+        df = df.copy()
+        df["_timeslice"] = df["_timeslice"].dt.tz_convert(LOCAL_TZ).dt.strftime("%m/%d/%Y %H:%M:%S.000 %z")
+    return df
+
+
+def minute_errors(folder):
+    """Errors per minute and project from the live per-minute files -> DataFrame t (local, naive), project, hits."""
+    parts = []
+    for name in MINUTE_QUERIES:
+        f = Path(folder) / "minute" / f"{name}.csv"
+        if f.exists() and f.stat().st_size > 1:
+            d = pd.read_csv(f)
+            if len(d):
+                parts.append(d[["_timeslice", "project", "hits"]])
+    if not parts:
+        return pd.DataFrame(columns=["t", "project", "hits"])
+    d = pd.concat(parts, ignore_index=True)
+    d["t"] = pd.to_datetime(d["_timeslice"], utc=True).dt.tz_convert(LOCAL_TZ).dt.tz_localize(None)
+    return d.groupby(["t", "project"], as_index=False)["hits"].sum()
 
 
 # --- analysis --------------------------------------------------------------------------------------------------
@@ -156,7 +264,7 @@ def check_deploys(deploys, errors, inc):
     return out
 
 
-def run(folder, env, since=None, until=None, report_path=None, send=False, live=False, scan_from=None, lookback=None, as_data=False):
+def run(folder, env, since=None, until=None, send=False, live=False, scan_from=None, lookback=None, as_data=False):
     """Report what happened in a window at the end of the data; everything before it is only the baseline.
     lookback: hours (0.25 = the last complete 15-min slice, 1 = the last hour, ...), counted back from the end of the
     data, not from now (the newest slice is only complete at the end of its 15 minutes).
@@ -212,6 +320,8 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         alerts = alerts[[not in_deploy(a) for _, a in alerts.iterrows()]]
         if window is not None and len(alerts):
             alerts = alerts[alerts["end"] >= pd.Timestamp(window).tz_localize(LOCAL_TZ)]
+        if len(alerts):
+            alerts = alerts[alerts["start"] < pd.Timestamp(end).tz_localize(LOCAL_TZ)]
 
     n_fail = sum(r["verdict"] == "fail" for _, r in checked)
     shown = window if window is not None else start
@@ -224,7 +334,7 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
         print("\n" + dc.message({"project": p, "time": t, "builds": "errors outside a deploy"}, r))
 
     result = None
-    if report_path or as_data:
+    if as_data:
         if not any(r["verdict"] in ("ok", "fail") for _, r in checked) and len(checked):
             notes.append("No deploy had enough error data around it (24 h before and 15 min after).")
         if errors is None:
@@ -236,11 +346,7 @@ def run(folder, env, since=None, until=None, report_path=None, send=False, live=
                     traffic_note=traffic_note, notes=notes)
         parts = dict(meta=meta, deploys=checked, findings=findings, traffic_alerts=alerts,
                      scored=scored, errors=errors, errors_short=dc.short)
-        if report_path:
-            report.build_monitor(report_path, **parts)
-            print(f"\nreport: {report_path}")
-        if as_data:
-            result = payload.build(**parts)
+        result = payload.build(**parts)
 
     if send:
         sent_f = Path(folder) / "sent.json"            # only what was not sent in a previous run
@@ -272,7 +378,6 @@ def main():
     ap.add_argument("--fetch", action="store_true", help="download the latest data from the Sumo API into data/live/<env>/")
     ap.add_argument("--since", help="start of the range the exports cover (manual mode)")
     ap.add_argument("--until", help="end of that range (manual mode)")
-    ap.add_argument("--report", nargs="?", const="auto", help="HTML report (default reports/monitor_<env>.html)")
     ap.add_argument("--send-teams", action="store_true", help="post what is new to TEAMS_WEBHOOK_URL (.env)")
     ap.add_argument("--lookback", type=float,
                     help="report the last N hours of data: 0.25 = last 15 min, 1 = last hour, 24 = last day "
@@ -287,11 +392,7 @@ def main():
     since, until, scan_from = a.since, a.until, None
     if a.fetch:
         since, until, scan_from = fetch(a.env, folder, cfg)
-    report_path = None
-    if a.report:
-        report_path = ROOT / "reports" / f"monitor_{a.env}.html" if a.report == "auto" else Path(a.report)
-        report_path.parent.mkdir(exist_ok=True)
-    run(folder, a.env, since, until, report_path, a.send_teams, live=a.fetch, scan_from=scan_from, lookback=a.lookback)
+    run(folder, a.env, since, until, a.send_teams, live=a.fetch, scan_from=scan_from, lookback=a.lookback)
 
 
 if __name__ == "__main__":
