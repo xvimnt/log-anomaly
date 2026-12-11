@@ -137,7 +137,8 @@ def fetch(env, folder, cfg, client=None, recent=None, minute_minutes=0):
             _write(df, recent_f)
             print(f"  {name} {lo:%H:%M} -> {now:%H:%M} UTC (per minute): {len(df)} rows from {cur:%H:%M}")
         elif recent is None or name in recent or downloaded or not recent_f.exists():
-            _write(get(text, cur, now), recent_f)
+            df = get(text, cur, now)
+            _write(df, recent_f)
             print(f"  {name} {cur:%m-%d %H:%M} -> {now:%m-%d %H:%M} UTC (recent): {len(df)} rows")
         for f in folder.glob(f"{stem}_2*.csv"):          # drop what is older than the history kept
             if pd.Timestamp(f.stem.rsplit("_", 1)[1], tz="UTC") < first - pd.Timedelta("1D"):
